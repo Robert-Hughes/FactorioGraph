@@ -229,6 +229,42 @@ impl WikiClient {
         Ok(results)
     }
 
+    /// Extract the raw wikitext string from a single revision JSON object.
+    pub async fn get_image_url(&self, filename: &str) -> anyhow::Result<Option<String>> {
+        let params = vec![
+            ("action", "query".into()),
+            ("titles", format!("File:{}", filename)),
+            ("prop", "imageinfo".into()),
+            ("iiprop", "url".into()),
+            ("format", "json".into()),
+        ];
+
+        let response = self.get_json(&params).await?;
+        let pages = response["query"]["pages"].as_object().context("missing query.pages")?;
+        
+        for (_id, page) in pages {
+            if let Some(info) = page["imageinfo"].as_array().and_then(|a| a.get(0)) {
+                if let Some(url) = info["url"].as_str() {
+                    return Ok(Some(url.to_owned()));
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
+    /// Download a file from `url` and save it to `dest_path`.
+    pub async fn download_image(&self, url: &str, dest_path: &std::path::Path) -> anyhow::Result<()> {
+        let response = self.client.get(url).send().await?;
+        if !response.status().is_success() {
+            bail!("Failed to download image from {}: HTTP {}", url, response.status());
+        }
+
+        let content = response.bytes().await?;
+        std::fs::write(dest_path, content)?;
+        Ok(())
+    }
+
     // -----------------------------------------------------------------------
     // Internal helpers
     // -----------------------------------------------------------------------

@@ -87,6 +87,8 @@ pub struct Item {
     pub prototype_type: Option<String>,
     /// Category string from the infobox, e.g. "Intermediate products"
     pub category: Option<String>,
+    /// Filename of the icon, e.g. "Iron plate.png"
+    pub image: Option<String>,
 }
 
 impl Item {

@@ -32,6 +32,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "        .recipe-list {{ list-style: none; padding: 0; margin: 0; }}")?;
     writeln!(file, "        .recipe-item {{ margin-bottom: 5px; font-size: 0.9em; }}")?;
     writeln!(file, "        .ingredient {{ color: #555; }}")?;
+    writeln!(file, "        .item-icon {{ width: 32px; height: 32px; vertical-align: middle; object-fit: contain; }}")?;
     writeln!(file, "        .missing {{ background: #fff3cd; padding: 20px; border-left: 5px solid #ffc107; border-radius: 4px; }}")?;
     writeln!(file, "    </style>")?;
     writeln!(file, "</head>")?;
@@ -47,7 +48,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
 
     writeln!(file, "    <h2>Items & Recipes</h2>")?;
     writeln!(file, "    <table>")?;
-    writeln!(file, "        <thead><tr><th>Name</th><th>Type</th><th>Internal Name</th><th>Recipes</th></tr></thead>")?;
+    writeln!(file, "        <thead><tr><th>Icon</th><th>Name</th><th>Type</th><th>Internal Name</th><th>Recipes</th></tr></thead>")?;
     writeln!(file, "        <tbody>")?;
 
     let mut item_names: Vec<&String> = db.items.keys().collect();
@@ -60,6 +61,16 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
         let type_label = item.prototype_type.as_deref().unwrap_or("unknown");
 
         writeln!(file, "        <tr>")?;
+        
+        // Icon column
+        writeln!(file, "            <td style=\"text-align: center;\">")?;
+        if let Some(ref icon_file) = item.image {
+            writeln!(file, "                <img src=\"icons/{}\" alt=\"{}\" class=\"item-icon\">", icon_file, name)?;
+        } else {
+            writeln!(file, "                <span style=\"color: #ccc; font-size: 0.8em;\">No Icon</span>")?;
+        }
+        writeln!(file, "            </td>")?;
+
         writeln!(file, "            <td><strong>{}</strong></td>", name)?;
         writeln!(file, "            <td><span class=\"badge {}\">{}</span></td>", type_class, type_label)?;
         writeln!(file, "            <td><code>{}</code></td>", item.internal_name.as_deref().unwrap_or("-"))?;

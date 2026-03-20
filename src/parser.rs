@@ -51,6 +51,11 @@ fn category_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?m)^\s*\|category\s*=\s*([^\n|}]+)").unwrap())
 }
 
+fn image_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?m)^\s*\|image\s*=\s*([^\n|}]+)").unwrap())
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -71,6 +76,12 @@ pub fn parse_prototype_type(wikitext: &str) -> Option<String> {
 /// `"Intermediate products"`.
 pub fn parse_category(wikitext: &str) -> Option<String> {
     extract_field(category_re(), wikitext)
+}
+
+/// Extract the `|image` field from an Infobox wikitext, e.g.
+/// `"Iron plate.png"`.
+pub fn parse_image(wikitext: &str) -> Option<String> {
+    extract_field(image_re(), wikitext)
 }
 
 /// Attempt to parse a [`Recipe`] from an Infobox wikitext.

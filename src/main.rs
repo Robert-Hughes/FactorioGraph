@@ -14,6 +14,7 @@ use std::fs;
 const CATEGORIES: &[&str] = &["Category:Intermediate_products"];
 const CACHE_FILE: &str = "factorio_db.json";
 const REPORT_FILE: &str = "report.html";
+const ICONS_DIR: &str = "icons";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -62,6 +63,11 @@ async fn main() -> anyhow::Result<()> {
 async fn fetch_from_wiki() -> anyhow::Result<Database> {
     let client = WikiClient::new();
     let mut db = Database::new();
+
+    // Ensure icons directory exists
+    if !Path::new(ICONS_DIR).exists() {
+        fs::create_dir_all(ICONS_DIR)?;
+    }
 
     // -----------------------------------------------------------------------
     // Step 1 – Discover all item names from the wiki categories.
@@ -118,9 +124,9 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
     println!();
 
     // -----------------------------------------------------------------------
-    // Step 3 – Parse every infobox and populate the database.
+    // Step 3 – Parse every infobox, download icons, and populate the database.
     // -----------------------------------------------------------------------
-    println!("▶ Step 3/3 – Parsing infoboxes and building database …");
+    println!("▶ Step 3/3 – Parsing infoboxes and downloading icons …");
 
     for item_name in &all_item_names {
         match wikitexts.get(item_name.as_str()) {
@@ -130,6 +136,7 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                     internal_name: None,
                     prototype_type: None,
                     category: None,
+                    image: None,
                 });
             }
 
@@ -137,12 +144,48 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                 let internal_name = parser::parse_internal_name(wikitext);
                 let prototype_type = parser::parse_prototype_type(wikitext);
                 let category = parser::parse_category(wikitext);
+                
+                // Determine icon filename:
+                // 1. Check |image= field
+                // 2. Fall back to "Item name.png"
+                let image_filename = match parser::parse_image(wikitext) {
+                    Some(f) => {
+                        // If it has no extension, assume .png
+                        if !f.contains('.') {
+                            format!("{}.png", f)
+                        } else {
+                            f
+                        }
+                    },
+                    None => format!("{}.png", item_name),
+                };
+
+                let dest_path = Path::new(ICONS_DIR).join(&image_filename);
+                if !dest_path.exists() {
+                    // Try to get the URL from the wiki
+                    if let Ok(Some(url)) = client.get_image_url(&image_filename).await {
+                        println!("  Downloading icon for {} …", item_name);
+                        let _ = client.download_image(&url, &dest_path).await;
+                    } else if !image_filename.ends_with(".png") {
+                        // If specific filename failed and it wasn't already a PNG, 
+                        // maybe the default PNG exists?
+                        let fallback = format!("{}.png", item_name);
+                        let fallback_path = Path::new(ICONS_DIR).join(&fallback);
+                        if !fallback_path.exists() {
+                            if let Ok(Some(url)) = client.get_image_url(&fallback).await {
+                                println!("  Downloading fallback icon for {} …", item_name);
+                                let _ = client.download_image(&url, &fallback_path).await;
+                            }
+                        }
+                    }
+                }
 
                 db.add_item(Item {
                     name: item_name.clone(),
                     internal_name,
                     prototype_type,
                     category,
+                    image: Some(image_filename),
                 });
 
                 if let Some(recipe) = parser::parse_recipe(item_name, wikitext) {
