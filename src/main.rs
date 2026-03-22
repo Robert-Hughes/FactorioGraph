@@ -15,7 +15,8 @@ const CATEGORIES: &[&str] = &[
     "Category:Intermediate_products",
     "Category:Logistics",
     "Category:Production",
-    "Category:Military",
+    "Category:Combat",
+    "Category:Equipment",
 ];
 const CACHE_FILE: &str = "factorio_db.json";
 const REPORT_FILE: &str = "report.html";
