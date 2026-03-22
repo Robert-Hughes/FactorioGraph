@@ -170,36 +170,33 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                 let space_age = parser::parse_space_age(wikitext);
                 
                 // Determine icon filename:
-                // 1. Check |image= field
-                // 2. Fall back to "Item name.png"
-                let image_filename = match parser::parse_image(wikitext) {
-                    Some(f) => {
-                        // If it has no extension, assume .png
-                        if !f.contains('.') {
-                            format!("{}.png", f)
-                        } else {
-                            f
-                        }
-                    },
-                    None => format!("{}.png", item_name),
-                };
-
+                // We PREFER "Item name.png" because that is the official game icon on the wiki.
+                // The |image= field often points to a 3D entity render instead.
+                let mut image_filename = format!("{}.png", item_name);
+                
                 let dest_path = Path::new(ICONS_DIR).join(&image_filename);
                 if !dest_path.exists() {
-                    // Try to get the URL from the wiki
+                    // 1. Try "Item name.png"
                     if let Ok(Some(url)) = client.get_image_url(&image_filename).await {
                         println!("  Downloading icon for {} …", item_name);
                         let _ = client.download_image(&url, &dest_path).await;
-                    } else if !image_filename.ends_with(".png") {
-                        // If specific filename failed and it wasn't already a PNG, 
-                        // maybe the default PNG exists?
-                        let fallback = format!("{}.png", item_name);
-                        let fallback_path = Path::new(ICONS_DIR).join(&fallback);
-                        if !fallback_path.exists() {
-                            if let Ok(Some(url)) = client.get_image_url(&fallback).await {
-                                println!("  Downloading fallback icon for {} …", item_name);
-                                let _ = client.download_image(&url, &fallback_path).await;
+                    } else {
+                        // 2. Fall back to the |image= field if provided
+                        if let Some(wikitext_image) = parser::parse_image(wikitext) {
+                            let f = if !wikitext_image.contains('.') {
+                                format!("{}.png", wikitext_image)
+                            } else {
+                                wikitext_image
+                            };
+                            
+                            let alt_path = Path::new(ICONS_DIR).join(&f);
+                            if !alt_path.exists() {
+                                if let Ok(Some(url)) = client.get_image_url(&f).await {
+                                    println!("  Downloading alternate image for {} …", item_name);
+                                    let _ = client.download_image(&url, &alt_path).await;
+                                }
                             }
+                            image_filename = f;
                         }
                     }
                 }
