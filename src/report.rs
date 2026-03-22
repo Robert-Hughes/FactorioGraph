@@ -8,23 +8,28 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     let total_recipes: usize = db.recipes.values().map(Vec::len).sum();
     let raw_count = db.items.keys().filter(|n| db.is_raw_resource(n)).count();
     let fluid_count = db.items.values().filter(|i| i.is_fluid()).count();
+    
+    // Calculate Tiers for layout
+    let tiers = db.calculate_tiers();
 
     // Prepare Graph Data
     let mut elements = Vec::new();
 
     // Add Nodes
     for (name, item) in &db.items {
-        // URL encode the path for the graph (spaces -> %20)
         let icon_path = item.image.as_ref()
             .map(|img| format!("icons/{}", img.replace(' ', "%20")))
             .unwrap_or_else(|| "".to_string());
+        
+        let tier = tiers.get(name).cloned().unwrap_or(0);
         
         elements.push(serde_json::json!({
             "data": {
                 "id": name,
                 "label": name,
                 "image": icon_path,
-                "hasImage": !icon_path.is_empty()
+                "hasImage": !icon_path.is_empty(),
+                "tier": tier
             }
         }));
     }
@@ -65,9 +70,9 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "        .stat-card .value {{ font-size: 2em; font-weight: bold; color: #ff9f43; }}")?;
     writeln!(file, "        .stat-card .label {{ color: #aaa; text-transform: uppercase; font-size: 0.9em; }}")?;
     
-    writeln!(file, "        #graph-container {{ width: 100%; height: 900px; background-color: #222; border: 1px solid #333; border-radius: 8px; margin-bottom: 40px; position: relative; overflow: hidden; }}")?;
+    writeln!(file, "        #graph-container {{ width: 100%; height: 950px; background-color: #222; border: 1px solid #333; border-radius: 8px; margin-bottom: 40px; position: relative; overflow: hidden; }}")?;
     writeln!(file, "        #cy {{ width: 100%; height: 100%; }}")?;
-    writeln!(file, "        .graph-controls {{ position: absolute; top: 15px; left: 15px; z-index: 10; background: rgba(38, 38, 38, 0.9); padding: 12px; border-radius: 6px; border: 1px solid #555; }}")?;
+    writeln!(file, "        .graph-controls {{ position: absolute; top: 15px; left: 15px; z-index: 10; background: rgba(38, 38, 38, 0.9); padding: 12px; border-radius: 6px; border: 1px solid #555; box-shadow: 0 2px 10px rgba(0,0,0,0.5); }}")?;
     writeln!(file, "        button {{ background: #e77e23; border: none; color: white; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 0.85em; font-weight: bold; }}")?;
     writeln!(file, "        button:hover {{ background: #d35400; }}")?;
 
@@ -100,7 +105,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "    <div id=\"graph-container\">")?;
     writeln!(file, "        <div class=\"graph-controls\">")?;
     writeln!(file, "            <button onclick=\"resetGraph()\">Reset View</button>")?;
-    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Dagre Hierarchical Layout • Drag to pan • Scroll to zoom</span>")?;
+    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Tier-Based Layout (Dagre) • Drag to pan • Scroll to zoom</span>")?;
     writeln!(file, "        </div>")?;
     writeln!(file, "        <div id=\"cy\"></div>")?;
     writeln!(file, "    </div>")?;
@@ -212,8 +217,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                    layout: {{")?;
     writeln!(file, "                        name: 'dagre',")?;
     writeln!(file, "                        rankDir: 'LR',")?;
-    writeln!(file, "                        nodeSep: 60,")?;
-    writeln!(file, "                        rankSep: 200,")?;
+    writeln!(file, "                        nodeSep: 80,")?;
+    writeln!(file, "                        rankSep: 300,")?;
     writeln!(file, "                        animate: false")?;
     writeln!(file, "                    }}")?;
     writeln!(file, "                }});")?;

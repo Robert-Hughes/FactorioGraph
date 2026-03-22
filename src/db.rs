@@ -230,6 +230,58 @@ impl Database {
         }
     }
 
+    /// Calculate the "tier" (depth) of every item in the database.
+    /// Tier 0: Raw resources (no recipes).
+    /// Tier N: 1 + max(tier of ingredients).
+    pub fn calculate_tiers(&self) -> HashMap<String, usize> {
+        let mut tiers = HashMap::new();
+        let mut visiting = std::collections::HashSet::new();
+
+        for name in self.items.keys() {
+            self.get_tier_recursive(name, &mut tiers, &mut visiting);
+        }
+        tiers
+    }
+
+    fn get_tier_recursive(
+        &self,
+        name: &str,
+        tiers: &mut HashMap<String, usize>,
+        visiting: &mut std::collections::HashSet<String>,
+    ) -> usize {
+        if let Some(&t) = tiers.get(name) {
+            return t;
+        }
+
+        // If we hit a cycle, treat it as tier 0 for the purpose of breaking the loop
+        if visiting.contains(name) {
+            return 0;
+        }
+
+        visiting.insert(name.to_owned());
+
+        let tier = match self.recipes.get(name).and_then(|v| v.first()) {
+            None => 0, // Raw resource
+            Some(recipe) => {
+                let mut max_child_tier = 0;
+                for ing in &recipe.ingredients {
+                    // Only consider ingredients that actually exist in our item list
+                    if self.items.contains_key(&ing.name) {
+                        let t = self.get_tier_recursive(&ing.name, tiers, visiting);
+                        if t >= max_child_tier {
+                            max_child_tier = t + 1;
+                        }
+                    }
+                }
+                max_child_tier
+            }
+        };
+
+        visiting.remove(name);
+        tiers.insert(name.to_owned(), tier);
+        tier
+    }
+
     // -----------------------------------------------------------------------
     // Reporting
     // -----------------------------------------------------------------------
