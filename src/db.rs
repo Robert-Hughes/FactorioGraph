@@ -89,6 +89,8 @@ pub struct Item {
     pub category: Option<String>,
     /// Filename of the icon, e.g. "Iron plate.png"
     pub image: Option<String>,
+    /// `true` if this item/fluid is only available in the Space Age expansion.
+    pub space_age: bool,
 }
 
 impl Item {

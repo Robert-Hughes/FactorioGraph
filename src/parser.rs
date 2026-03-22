@@ -56,6 +56,11 @@ fn image_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?m)^\s*\|image\s*=\s*([^\n|}]+)").unwrap())
 }
 
+fn space_age_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?m)^\s*\|space-age\s*=\s*([^\n|}]+)").unwrap())
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -82,6 +87,13 @@ pub fn parse_category(wikitext: &str) -> Option<String> {
 /// `"Iron plate.png"`.
 pub fn parse_image(wikitext: &str) -> Option<String> {
     extract_field(image_re(), wikitext)
+}
+
+/// Returns `true` if the infobox contains `|space-age = yes`.
+pub fn parse_space_age(wikitext: &str) -> bool {
+    extract_field(space_age_re(), wikitext)
+        .map(|v| v.eq_ignore_ascii_case("yes"))
+        .unwrap_or(false)
 }
 
 /// Attempt to parse a [`Recipe`] from an Infobox wikitext.

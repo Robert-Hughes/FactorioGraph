@@ -20,13 +20,14 @@ const ICONS_DIR: &str = "icons";
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let force_refresh = args.iter().any(|arg| arg == "--refresh");
+    let base_only = args.iter().any(|arg| arg == "--base-only");
 
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     println!("  Factorio Recipe Fetcher");
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     println!();
 
-    let db: Database;
+    let mut db: Database;
 
     if !force_refresh && Path::new(CACHE_FILE).exists() {
         println!("▶ Loading database from local cache ({}) …", CACHE_FILE);
@@ -46,6 +47,22 @@ async fn main() -> anyhow::Result<()> {
         let json = serde_json::to_string_pretty(&db)?;
         fs::write(CACHE_FILE, json)?;
         println!("  Saved to {}.", CACHE_FILE);
+        println!();
+    }
+
+    if base_only {
+        println!("▶ Filtering to base-game items only …");
+        let sa_items: Vec<String> = db.items.values()
+            .filter(|i| i.space_age)
+            .map(|i| i.name.clone())
+            .collect();
+        
+        for name in &sa_items {
+            db.items.remove(name);
+            db.recipes.remove(name);
+        }
+        
+        println!("  Removed {} Space Age item(s).", sa_items.len());
         println!();
     }
 
@@ -137,6 +154,7 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                     prototype_type: None,
                     category: None,
                     image: None,
+                    space_age: false,
                 });
             }
 
@@ -144,6 +162,7 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                 let internal_name = parser::parse_internal_name(wikitext);
                 let prototype_type = parser::parse_prototype_type(wikitext);
                 let category = parser::parse_category(wikitext);
+                let space_age = parser::parse_space_age(wikitext);
                 
                 // Determine icon filename:
                 // 1. Check |image= field
@@ -186,6 +205,7 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                     prototype_type,
                     category,
                     image: Some(image_filename),
+                    space_age,
                 });
 
                 if let Some(recipe) = parser::parse_recipe(item_name, wikitext) {
