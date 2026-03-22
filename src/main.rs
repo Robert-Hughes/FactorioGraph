@@ -187,34 +187,48 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                 let space_age = parser::parse_space_age(wikitext);
                 
                 // Determine icon filename:
-                // We PREFER "Item name.png" because that is the official game icon on the wiki.
-                // The |image= field often points to a 3D entity render instead.
-                let mut image_filename = format!("{}.png", item_name);
-                
-                let dest_path = Path::new(ICONS_DIR).join(&image_filename);
-                if !dest_path.exists() {
-                    // 1. Try "Item name.png"
-                    if let Ok(Some(url)) = client.get_image_url(&image_filename).await {
-                        println!("  Downloading icon for {} …", item_name);
+                // 1. Try "Item name.png" (standard wiki icon)
+                // 2. Try "Item_name.png" (underscored)
+                // 3. Try "item-name.png" (internal name)
+                // 4. Fall back to |image= field
+                let mut found_filename = None;
+                let variants = vec![
+                    format!("{}.png", item_name),
+                    format!("{}.png", item_name.replace(' ', "_")),
+                    format!("{}.png", internal_name.as_deref().unwrap_or("")),
+                ];
+
+                for variant in variants {
+                    if variant.len() < 5 { continue; } // skip empty/too short
+                    let dest_path = Path::new(ICONS_DIR).join(&variant);
+                    if dest_path.exists() {
+                        found_filename = Some(variant);
+                        break;
+                    }
+                    if let Ok(Some(url)) = client.get_image_url(&variant).await {
+                        println!("  Downloading icon for {} ({}) …", item_name, variant);
                         let _ = client.download_image(&url, &dest_path).await;
-                    } else {
-                        // 2. Fall back to the |image= field if provided
-                        if let Some(wikitext_image) = parser::parse_image(wikitext) {
-                            let f = if !wikitext_image.contains('.') {
-                                format!("{}.png", wikitext_image)
-                            } else {
-                                wikitext_image
-                            };
-                            
-                            let alt_path = Path::new(ICONS_DIR).join(&f);
-                            if !alt_path.exists() {
-                                if let Ok(Some(url)) = client.get_image_url(&f).await {
-                                    println!("  Downloading alternate image for {} …", item_name);
-                                    let _ = client.download_image(&url, &alt_path).await;
-                                }
+                        found_filename = Some(variant);
+                        break;
+                    }
+                }
+
+                if found_filename.is_none() {
+                    // Final fallback: check |image= field
+                    if let Some(wikitext_image) = parser::parse_image(wikitext) {
+                        let f = if !wikitext_image.contains('.') {
+                            format!("{}.png", wikitext_image)
+                        } else {
+                            wikitext_image
+                        };
+                        let dest_path = Path::new(ICONS_DIR).join(&f);
+                        if !dest_path.exists() {
+                            if let Ok(Some(url)) = client.get_image_url(&f).await {
+                                println!("  Downloading alternate image for {} …", item_name);
+                                let _ = client.download_image(&url, &dest_path).await;
                             }
-                            image_filename = f;
                         }
+                        found_filename = Some(f);
                     }
                 }
 
@@ -223,7 +237,7 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                     internal_name,
                     prototype_type,
                     category,
-                    image: Some(image_filename),
+                    image: found_filename,
                     space_age,
                 });
 
