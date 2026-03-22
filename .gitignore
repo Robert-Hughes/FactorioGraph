@@ -2,3 +2,5 @@
 factorio_db.json
 report.html
 icons/
+node_modules/
+debug_screenshot.png

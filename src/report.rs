@@ -9,6 +9,46 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     let raw_count = db.items.keys().filter(|n| db.is_raw_resource(n)).count();
     let fluid_count = db.items.values().filter(|i| i.is_fluid()).count();
 
+    // Prepare Graph Data using serde_json for safety
+    let mut elements = Vec::new();
+
+    // Add Nodes
+    for (name, item) in &db.items {
+        let icon_path = item.image.as_ref()
+            .map(|img| format!("icons/{}", img))
+            .unwrap_or_else(|| "".to_string());
+        
+        elements.push(serde_json::json!({
+            "data": {
+                "id": name,
+                "label": name,
+                "image": icon_path,
+                "hasImage": !icon_path.is_empty()
+            }
+        }));
+    }
+
+    // Add Edges
+    for (output_name, recipes) in &db.recipes {
+        if !db.items.contains_key(output_name) {
+            continue;
+        }
+        for recipe in recipes {
+            for ing in &recipe.ingredients {
+                if db.items.contains_key(&ing.name) {
+                    elements.push(serde_json::json!({
+                        "data": {
+                            "source": ing.name,
+                            "target": output_name
+                        }
+                    }));
+                }
+            }
+        }
+    }
+
+    let elements_json = serde_json::to_string(&elements)?;
+
     writeln!(file, "<!DOCTYPE html>")?;
     writeln!(file, "<html lang=\"en\">")?;
     writeln!(file, "<head>")?;
@@ -16,8 +56,9 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">")?;
     writeln!(file, "    <title>Factorio Recipe Report</title>")?;
     writeln!(file, "    <script src=\"https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js\"></script>")?;
-    writeln!(file, "    <script src=\"https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js\"></script>")?;
-    writeln!(file, "    <script src=\"https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.min.js\"></script>")?;
+    writeln!(file, "    <script src=\"https://unpkg.com/layout-base/layout-base.js\"></script>")?;
+    writeln!(file, "    <script src=\"https://unpkg.com/cose-base/cose-base.js\"></script>")?;
+    writeln!(file, "    <script src=\"https://unpkg.com/cytoscape-fcose/cytoscape-fcose.js\"></script>")?;
     writeln!(file, "    <style>")?;
     writeln!(file, "        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #ddd; max-width: 1400px; margin: 0 auto; padding: 20px; background-color: #1a1a1a; }}")?;
     writeln!(file, "        h1, h2, h3 {{ color: #e77e23; border-bottom: 2px solid #444; padding-bottom: 10px; }}")?;
@@ -26,10 +67,10 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "        .stat-card .value {{ font-size: 2em; font-weight: bold; color: #ff9f43; }}")?;
     writeln!(file, "        .stat-card .label {{ color: #aaa; text-transform: uppercase; font-size: 0.9em; }}")?;
     
-    writeln!(file, "        #graph-container {{ width: 100%; height: 800px; background-color: #222; border: 1px solid #333; border-radius: 8px; margin-bottom: 40px; position: relative; overflow: hidden; }}")?;
+    writeln!(file, "        #graph-container {{ width: 100%; height: 850px; background-color: #222; border: 1px solid #333; border-radius: 8px; margin-bottom: 40px; position: relative; overflow: hidden; }}")?;
     writeln!(file, "        #cy {{ width: 100%; height: 100%; }}")?;
-    writeln!(file, "        .graph-controls {{ position: absolute; top: 10px; left: 10px; z-index: 10; background: rgba(38, 38, 38, 0.8); padding: 10px; border-radius: 4px; border: 1px solid #444; }}")?;
-    writeln!(file, "        button {{ background: #e77e23; border: none; color: white; padding: 5px 10px; border-radius: 3px; cursor: pointer; font-size: 0.8em; }}")?;
+    writeln!(file, "        .graph-controls {{ position: absolute; top: 15px; left: 15px; z-index: 10; background: rgba(38, 38, 38, 0.9); padding: 12px; border-radius: 6px; border: 1px solid #555; box-shadow: 0 2px 10px rgba(0,0,0,0.5); }}")?;
+    writeln!(file, "        button {{ background: #e77e23; border: none; color: white; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 0.85em; font-weight: bold; }}")?;
     writeln!(file, "        button:hover {{ background: #d35400; }}")?;
 
     writeln!(file, "        table {{ width: 100%; border-collapse: collapse; margin-bottom: 40px; background: #262626; box-shadow: 0 4px 10px rgba(0,0,0,0.3); border-radius: 8px; overflow: hidden; border: 1px solid #333; }}")?;
@@ -60,8 +101,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "    <h2>Visual Recipe Graph</h2>")?;
     writeln!(file, "    <div id=\"graph-container\">")?;
     writeln!(file, "        <div class=\"graph-controls\">")?;
-    writeln!(file, "            <button onclick=\"resetGraph()\">Reset Zoom</button>")?;
-    writeln!(file, "            <span style=\"font-size: 0.7em; color: #888; margin-left: 10px;\">Drag to pan, Scroll to zoom</span>")?;
+    writeln!(file, "            <button onclick=\"resetGraph()\">Reset View</button>")?;
+    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Drag to pan • Scroll to zoom • Click nodes to highlight</span>")?;
     writeln!(file, "        </div>")?;
     writeln!(file, "        <div id=\"cy\"></div>")?;
     writeln!(file, "    </div>")?;
@@ -81,6 +122,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
         let type_label = item.prototype_type.as_deref().unwrap_or("unknown");
 
         writeln!(file, "        <tr>")?;
+        
+        // Icon column
         writeln!(file, "            <td style=\"text-align: center; background-color: #222;\">")?;
         if let Some(ref icon_file) = item.image {
             writeln!(file, "                <img src=\"icons/{}\" alt=\"{}\" class=\"item-icon\">", icon_file, name)?;
@@ -113,83 +156,69 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "        </tbody>")?;
     writeln!(file, "    </table>")?;
 
-    let missing = db.missing_items();
-    if !missing.is_empty() {
-        writeln!(file, "    <div class=\"missing\">")?;
-        writeln!(file, "        <h3>Missing Dependencies ({})</h3>", missing.len())?;
-        writeln!(file, "        <p>The following items are used as ingredients but were not found in the scraped categories:</p>")?;
-        writeln!(file, "        <p>{}</p>", missing.join(", "))?;
-        writeln!(file, "    </div>")?;
-    }
-
-    // --- Graph Data Generation ---
-    let mut nodes_json = Vec::new();
-    let mut edges_json = Vec::new();
-
-    for (name, item) in &db.items {
-        let icon_path = item.image.as_ref().map(|img| format!("icons/{}", img)).unwrap_or_default();
-        nodes_json.push(format!("{{ data: {{ id: {:?}, label: {:?}, image: {:?} }} }}", name, name, icon_path));
-    }
-
-    // Edges (Ingredient -> Output)
-    for (output_name, recipes) in &db.recipes {
-        for recipe in recipes {
-            for ing in &recipe.ingredients {
-                if db.items.contains_key(&ing.name) {
-                    edges_json.push(format!("{{ data: {{ source: {:?}, target: {:?} }} }}", ing.name, output_name));
-                }
-            }
-        }
-    }
-
     writeln!(file, "    <script>")?;
-    writeln!(file, "        const elements = [")?;
-    for node in nodes_json { writeln!(file, "            {},", node)?; }
-    for edge in edges_json { writeln!(file, "            {},", edge)?; }
-    writeln!(file, "        ];")?;
+    writeln!(file, "        const elements = {};", elements_json)?;
     
-    writeln!(file, "        const cy = cytoscape({{")?;
-    writeln!(file, "            container: document.getElementById('cy'),")?;
-    writeln!(file, "            elements: elements,")?;
-    writeln!(file, "            style: [")?;
-    writeln!(file, "                {{ selector: 'node', style: {{")?;
-    writeln!(file, "                    'label': 'data(label)',")?;
-    writeln!(file, "                    'color': '#ddd',")?;
-    writeln!(file, "                    'font-size': '10px',")?;
-    writeln!(file, "                    'text-valign': 'bottom',")?;
-    writeln!(file, "                    'text-halign': 'center',")?;
-    writeln!(file, "                    'text-margin-y': '5px',")?;
-    writeln!(file, "                    'background-color': '#444',")?;
-    writeln!(file, "                    'background-image': 'data(image)',")?;
-    writeln!(file, "                    'background-fit': 'contain',")?;
-    writeln!(file, "                    'width': '32px',")?;
-    writeln!(file, "                    'height': '32px',")?;
-    writeln!(file, "                    'shape': 'roundrectangle'")?;
-    writeln!(file, "                }} }},")?;
-    writeln!(file, "                {{ selector: 'edge', style: {{")?;
-    writeln!(file, "                    'width': 1,")?;
-    writeln!(file, "                    'line-color': '#444',")?;
-    writeln!(file, "                    'target-arrow-color': '#444',")?;
-    writeln!(file, "                    'target-arrow-shape': 'triangle',")?;
-    writeln!(file, "                    'curve-style': 'bezier',")?;
-    writeln!(file, "                    'opacity': 0.6")?;
-    writeln!(file, "                }} }},")?;
-    writeln!(file, "                {{ selector: 'node:selected', style: {{")?;
-    writeln!(file, "                    'background-color': '#e77e23',")?;
-    writeln!(file, "                    'line-color': '#e77e23',")?;
-    writeln!(file, "                    'target-arrow-color': '#e77e23',")?;
-    writeln!(file, "                    'opacity': 1")?;
-    writeln!(file, "                }} }}")?;
-    writeln!(file, "            ],")?;
-    writeln!(file, "            layout: {{")?;
-    writeln!(file, "                name: 'dagre',")?;
-    writeln!(file, "                rankDir: 'LR',")?; // Left to Right
-    writeln!(file, "                nodeSep: 50,")?;
-    writeln!(file, "                rankSep: 150")?;
-    writeln!(file, "            }}")?;
+    writeln!(file, "        document.addEventListener('DOMContentLoaded', function() {{")?;
+    writeln!(file, "            window.cy = cytoscape({{")?;
+    writeln!(file, "                container: document.getElementById('cy'),")?;
+    writeln!(file, "                elements: elements,")?;
+    writeln!(file, "                style: [")?;
+    writeln!(file, "                    {{ selector: 'node', style: {{")?;
+    writeln!(file, "                        'label': 'data(label)',")?;
+    writeln!(file, "                        'color': '#ddd',")?;
+    writeln!(file, "                        'font-size': '10px',")?;
+    writeln!(file, "                        'text-valign': 'bottom',")?;
+    writeln!(file, "                        'text-halign': 'center',")?;
+    writeln!(file, "                        'text-margin-y': '4px',")?;
+    writeln!(file, "                        'background-color': '#444',")?;
+    writeln!(file, "                        'width': '32px',")?;
+    writeln!(file, "                        'height': '32px',")?;
+    writeln!(file, "                        'shape': 'roundrectangle'")?;
+    writeln!(file, "                    }} }},")?;
+    writeln!(file, "                    {{ selector: 'node[?hasImage]', style: {{")?;
+    writeln!(file, "                        'background-image': 'data(image)',")?;
+    writeln!(file, "                        'background-fit': 'contain',")?;
+    writeln!(file, "                        'background-transparent': true")?;
+    writeln!(file, "                    }} }},")?;
+    writeln!(file, "                    {{ selector: 'edge', style: {{")?;
+    writeln!(file, "                        'width': 1.5,")?;
+    writeln!(file, "                        'line-color': '#555',")?;
+    writeln!(file, "                        'target-arrow-color': '#555',")?;
+    writeln!(file, "                        'target-arrow-shape': 'triangle',")?;
+    writeln!(file, "                        'curve-style': 'bezier',")?;
+    writeln!(file, "                        'opacity': 0.5")?;
+    writeln!(file, "                    }} }},")?;
+    writeln!(file, "                    {{ selector: 'node:selected', style: {{")?;
+    writeln!(file, "                        'background-color': '#e77e23',")?;
+    writeln!(file, "                        'border-width': 2,")?;
+    writeln!(file, "                        'border-color': '#fff'")?;
+    writeln!(file, "                    }} }},")?;
+    writeln!(file, "                    {{ selector: '.highlighted', style: {{")?;
+    writeln!(file, "                        'line-color': '#ff9f43',")?;
+    writeln!(file, "                        'target-arrow-color': '#ff9f43',")?;
+    writeln!(file, "                        'width': 3,")?;
+    writeln!(file, "                        'opacity': 1")?;
+    writeln!(file, "                    }} }}")?;
+    writeln!(file, "                ],")?;
+    writeln!(file, "                layout: {{")?;
+    writeln!(file, "                    name: 'fcose',")?;
+    writeln!(file, "                    quality: 'proof',")?;
+    writeln!(file, "                    randomize: false,")?;
+    writeln!(file, "                    animate: false,")?;
+    writeln!(file, "                    fit: true")?;
+    writeln!(file, "                }}")?;
+    writeln!(file, "            }});")?;
+
+    writeln!(file, "            cy.on('tap', 'node', function(e) {{")?;
+    writeln!(file, "                const node = e.target;")?;
+    writeln!(file, "                cy.elements().removeClass('highlighted');")?;
+    writeln!(file, "                node.neighborhood().addClass('highlighted');")?;
+    writeln!(file, "                node.addClass('highlighted');")?;
+    writeln!(file, "            }});")?;
     writeln!(file, "        }});")?;
     
-    writeln!(file, "        function resetGraph() {{ cy.fit(); cy.center(); }}")?;
+    writeln!(file, "        function resetGraph() {{ if(window.cy) {{ window.cy.fit(); window.cy.center(); }} }}")?;
     writeln!(file, "    </script>")?;
 
     writeln!(file, "    <footer><p style=\"text-align: center; color: #666; margin-top: 50px;\">Generated on {}</p></footer>", 

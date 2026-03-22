@@ -156,7 +156,9 @@ fn parse_recipe_str(item_name: &str, recipe_str: &str) -> Option<Recipe> {
     // -----------------------------------------------------------------------
     let (output, output_amount) = match output_part {
         Some(out_str) if !out_str.is_empty() => {
-            match parse_entry(out_str) {
+            // If there are multiple outputs (e.g. "A, 1 + B, 2"), just take the first one.
+            let first_out = out_str.split('+').next().unwrap_or(out_str).trim();
+            match parse_entry(first_out) {
                 Some((name, qty)) => (name, qty),
                 // Malformed output spec – fall back to the default.
                 None => (item_name.to_owned(), 1.0),
