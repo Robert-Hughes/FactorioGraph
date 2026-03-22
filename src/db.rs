@@ -21,11 +21,8 @@ pub struct Ingredient {
 /// name to a `Vec<Recipe>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Recipe {
-    /// Wiki display name of the item/fluid that is produced
-    pub output: String,
-    /// Number of output units produced per craft (often 1, but e.g. Plastic
-    /// bar yields 2)
-    pub output_amount: f64,
+    /// List of products produced by this recipe.
+    pub outputs: Vec<Ingredient>,
     /// Crafting time in seconds
     pub crafting_time: f64,
     /// Consumed ingredients (never includes the synthetic "Time" entry)
@@ -57,19 +54,22 @@ impl std::fmt::Display for Recipe {
             .collect::<Vec<_>>()
             .join(", ");
 
-        let output_qty = if self.output_amount == 1.0 {
-            String::new()
-        } else if self.output_amount == self.output_amount.floor() {
-            format!(" ×{}", self.output_amount as u64)
-        } else {
-            format!(" ×{}", self.output_amount)
-        };
+        let outputs_str = self
+            .outputs
+            .iter()
+            .map(|i| {
+                if i.amount == 1.0 {
+                    i.name.clone()
+                } else if i.amount == i.amount.floor() {
+                    format!("{} ×{}", i.name, i.amount as u64)
+                } else {
+                    format!("{} ×{}", i.name, i.amount)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" + ");
 
-        write!(
-            f,
-            "[{:.1}s] {} → {}{}",
-            self.crafting_time, inputs, self.output, output_qty
-        )
+        write!(f, "[{:.1}s] {} → {}", self.crafting_time, inputs, outputs_str)
     }
 }
 
@@ -136,17 +136,19 @@ impl Database {
     /// Add a recipe. Duplicate recipes (same output + same ingredients) are
     /// silently ignored.
     pub fn add_recipe(&mut self, recipe: Recipe) {
-        let bucket = self.recipes.entry(recipe.output.clone()).or_default();
+        for output_item in &recipe.outputs {
+            let bucket = self.recipes.entry(output_item.name.clone()).or_default();
 
-        // Deduplicate: same crafting time + same ingredient set == same recipe.
-        let already_present = bucket.iter().any(|r| {
-            r.crafting_time == recipe.crafting_time
-                && r.output_amount == recipe.output_amount
-                && r.ingredients == recipe.ingredients
-        });
+            // Deduplicate: same crafting time + same ingredient set == same recipe.
+            let already_present = bucket.iter().any(|r| {
+                r.crafting_time == recipe.crafting_time
+                    && r.outputs == recipe.outputs
+                    && r.ingredients == recipe.ingredients
+            });
 
-        if !already_present {
-            bucket.push(recipe);
+            if !already_present {
+                bucket.push(recipe.clone());
+            }
         }
     }
 
@@ -221,7 +223,13 @@ impl Database {
             }
             Some(recipe) => {
                 visited.insert(item_name.to_owned());
-                let scale = multiplier / recipe.output_amount;
+                // Find the specific output amount for this item in the multi-output recipe
+                let output_amount = recipe.outputs.iter()
+                    .find(|o| o.name == item_name)
+                    .map(|o| o.amount)
+                    .unwrap_or(1.0);
+                
+                let scale = multiplier / output_amount;
                 for ing in &recipe.ingredients {
                     self.collect_raw(&ing.name, ing.amount * scale, totals, visited);
                 }

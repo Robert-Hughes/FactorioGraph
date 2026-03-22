@@ -35,15 +35,15 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     }
 
     // Add Edges
-    for (output_name, recipes) in &db.recipes {
-        if !db.items.contains_key(output_name) { continue; }
+    for (target_name, recipes) in &db.recipes {
+        if !db.items.contains_key(target_name) { continue; }
         for recipe in recipes {
             for ing in &recipe.ingredients {
                 if db.items.contains_key(&ing.name) {
                     elements.push(serde_json::json!({
                         "data": {
                             "source": ing.name,
-                            "target": output_name
+                            "target": target_name
                         }
                     }));
                 }
@@ -146,8 +146,12 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
                     .map(|ing| format!("{} ×{}", ing.name, ing.amount))
                     .collect::<Vec<_>>()
                     .join(", ");
-                writeln!(file, "                    <li class=\"recipe-item\"><strong style=\"color: #e77e23;\">{}s:</strong> <span class=\"ingredient\">{}</span> → {} ×{}</li>", 
-                    r.crafting_time, ingredients, r.output, r.output_amount)?;
+                let outputs = r.outputs.iter()
+                    .map(|out| format!("{} ×{}", out.name, out.amount))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                writeln!(file, "                    <li class=\"recipe-item\"><strong style=\"color: #e77e23;\">{}s:</strong> <span class=\"ingredient\">{}</span> → {}</li>", 
+                    r.crafting_time, ingredients, outputs)?;
             }
             writeln!(file, "                </ul>")?;
         } else {
