@@ -60,17 +60,31 @@ async fn main() -> anyhow::Result<()> {
 
     if base_only {
         println!("▶ Filtering to base-game items only …");
-        let sa_items: Vec<String> = db.items.values()
+        let sa_items: std::collections::HashSet<String> = db.items.values()
             .filter(|i| i.space_age)
             .map(|i| i.name.clone())
             .collect();
         
         for name in &sa_items {
             db.items.remove(name);
-            db.recipes.remove(name);
         }
         
-        println!("  Removed {} Space Age item(s).", sa_items.len());
+        // Remove recipes for SA items, and recipes that depend on SA items
+        db.recipes.retain(|output_name, recipes| {
+            if sa_items.contains(output_name) {
+                return false;
+            }
+            
+            // Filter individual recipes for base-game items
+            recipes.retain(|recipe| {
+                recipe.ingredients.iter().all(|ing| !sa_items.contains(&ing.name))
+            });
+            
+            // Keep the item entry only if it still has at least one valid recipe
+            !recipes.is_empty()
+        });
+
+        println!("  Removed {} Space Age item(s) and their specific recipes.", sa_items.len());
         println!();
     }
 
