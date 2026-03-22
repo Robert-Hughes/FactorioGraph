@@ -14,8 +14,9 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
 
     // Add Nodes
     for (name, item) in &db.items {
+        // URL encode the path for the graph (spaces -> %20)
         let icon_path = item.image.as_ref()
-            .map(|img| format!("icons/{}", img))
+            .map(|img| format!("icons/{}", img.replace(' ', "%20")))
             .unwrap_or_else(|| "".to_string());
         
         elements.push(serde_json::json!({
@@ -119,6 +120,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
         let type_label = item.prototype_type.as_deref().unwrap_or("unknown");
 
         writeln!(file, "        <tr>")?;
+        
+        // Icon column
         writeln!(file, "            <td style=\"text-align: center; background-color: #222;\">")?;
         if let Some(ref icon_file) = item.image {
             writeln!(file, "                <img src=\"icons/{}\" alt=\"{}\" class=\"item-icon\">", icon_file, name)?;
@@ -175,7 +178,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                        {{ selector: 'node[?hasImage]', style: {{")?;
     writeln!(file, "                            'background-image': 'data(image)',")?;
     writeln!(file, "                            'background-fit': 'contain',")?;
-    writeln!(file, "                            'background-transparent': true")?;
+    writeln!(file, "                            'background-opacity': 0")?;
     writeln!(file, "                        }} }},")?;
     writeln!(file, "                        {{ selector: 'edge', style: {{")?;
     writeln!(file, "                            'width': 1.5,")?;
