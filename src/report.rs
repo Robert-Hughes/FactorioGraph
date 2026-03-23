@@ -11,7 +11,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     
     // Calculate Tiers for layout
     let tiers = db.calculate_tiers();
-    let max_tier = tiers.values().copied().max().unwrap_or(0);
+    const GRAPH_MAX_TIER: usize = 1;
 
     // Prepare Graph Data
     let mut elements = Vec::new();
@@ -23,7 +23,10 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
             .unwrap_or_else(|| "".to_string());
         
         let tier = tiers.get(name).cloned().unwrap_or(0);
-        let radial_level = max_tier.saturating_sub(tier);
+        if tier > GRAPH_MAX_TIER {
+            continue;
+        }
+        let radial_level = tier;
         
         elements.push(serde_json::json!({
             "data": {
@@ -39,10 +42,12 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
 
     // Add Edges
     for (target_name, recipes) in &db.recipes {
-        if !db.items.contains_key(target_name) { continue; }
+        let Some(target_tier) = tiers.get(target_name).copied() else { continue; };
+        if target_tier > GRAPH_MAX_TIER || !db.items.contains_key(target_name) { continue; }
         for recipe in recipes {
             for ing in &recipe.ingredients {
-                if db.items.contains_key(&ing.name) {
+                let Some(source_tier) = tiers.get(&ing.name).copied() else { continue; };
+                if source_tier <= GRAPH_MAX_TIER && db.items.contains_key(&ing.name) {
                     elements.push(serde_json::json!({
                         "data": {
                             "source": ing.name,
@@ -106,7 +111,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "    <div id=\"graph-container\">")?;
     writeln!(file, "        <div class=\"graph-controls\">")?;
     writeln!(file, "            <button onclick=\"resetGraph()\">Reset View</button>")?;
-    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Radial tier layout: raw resources in centre, higher tiers in outer rings.</span>")?;
+    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Temporary graph focus: tier 0 raw resources and tier 1 direct products only.</span>")?;
     writeln!(file, "        </div>")?;
     writeln!(file, "        <div id=\"cy\"></div>")?;
     writeln!(file, "    </div>")?;
@@ -166,8 +171,9 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
 
     writeln!(file, "    <script>")?;
     writeln!(file, "        const elements = {};", elements_json)?;
-    writeln!(file, "        const RING_GAP = 170;")?;
-    writeln!(file, "        const MIN_RADIUS = 70;")?;
+    writeln!(file, "        const NODE_SIZE = 32;")?;
+    writeln!(file, "        const RING_PADDING = 40;")?;
+    writeln!(file, "        const MIN_RING_RADIUS = 90;")?;
     writeln!(file, "        const TWO_PI = Math.PI * 2;")?;
     writeln!(file, "        const byId = new Map(elements.filter(el => el.data && el.data.id).map(el => [el.data.id, el.data]));")?;
     writeln!(file, "        const edgePairs = elements.filter(el => el.data && el.data.source && el.data.target).map(el => [el.data.source, el.data.target]);")?;
@@ -295,10 +301,11 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "            const rings = optimiseRingOrdering();")?;
     writeln!(file, "            const positions = {{}};")?;
     writeln!(file, "            for (const [level, nodes] of rings.entries()) {{")?;
-    writeln!(file, "                const radius = level === 0 ? 0 : MIN_RADIUS + (level - 1) * RING_GAP;")?;
+    writeln!(file, "                const circumferenceRadius = nodes.length <= 1 ? 0 : (nodes.length * (NODE_SIZE + RING_PADDING)) / TWO_PI;")?;
+    writeln!(file, "                const radius = level === 0 ? 0 : Math.max(MIN_RING_RADIUS * level, circumferenceRadius);")?;
     writeln!(file, "                if (level === 0) {{")?;
     writeln!(file, "                    if (nodes.length === 1) {{ positions[nodes[0]] = {{ x: 0, y: 0 }}; continue; }}")?;
-    writeln!(file, "                    const centreRadius = Math.max(28, 18 * Math.sqrt(nodes.length));")?;
+    writeln!(file, "                    const centreRadius = Math.max(30, Math.sqrt(nodes.length) * (NODE_SIZE + 6));")?;
     writeln!(file, "                    nodes.forEach((id, idx) => {{")?;
     writeln!(file, "                        const angle = (idx / nodes.length) * TWO_PI - Math.PI / 2;")?;
     writeln!(file, "                        positions[id] = {{ x: Math.cos(angle) * centreRadius, y: Math.sin(angle) * centreRadius }};")?;
@@ -328,8 +335,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                            'text-halign': 'center',")?;
     writeln!(file, "                            'text-margin-y': '4px',")?;
     writeln!(file, "                            'background-color': '#444',")?;
-    writeln!(file, "                            'width': '48px',")?;
-    writeln!(file, "                            'height': '48px',")?;
+    writeln!(file, "                            'width': NODE_SIZE,")?;
+    writeln!(file, "                            'height': NODE_SIZE,")?;
     writeln!(file, "                            'shape': 'roundrectangle'")?;
     writeln!(file, "                        }} }},")?;
     writeln!(file, "                        {{ selector: 'node[?hasImage]', style: {{")?;
@@ -349,8 +356,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                            'background-color': '#e77e23',")?;
     writeln!(file, "                            'border-width': 3,")?;
     writeln!(file, "                            'border-color': '#fff',")?;
-    writeln!(file, "                            'width': '48px',")?;
-    writeln!(file, "                            'height': '48px'")?;
+    writeln!(file, "                            'width': NODE_SIZE,")?;
+    writeln!(file, "                            'height': NODE_SIZE")?;
     writeln!(file, "                        }} }},")?;
     writeln!(file, "                        {{ selector: 'edge.highlighted', style: {{")?;
     writeln!(file, "                            'line-color': '#ff9f43',")?;
@@ -362,8 +369,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                            'border-width': 3,")?;
     writeln!(file, "                            'border-color': '#ff9f43',")?;
     writeln!(file, "                            'background-color': '#555',")?;
-    writeln!(file, "                            'width': '48px',")?;
-    writeln!(file, "                            'height': '48px'")?;
+    writeln!(file, "                            'width': NODE_SIZE,")?;
+    writeln!(file, "                            'height': NODE_SIZE")?;
     writeln!(file, "                        }} }}")?;
     writeln!(file, "                    ],")?;
     writeln!(file, "                    layout: {{")?;
