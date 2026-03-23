@@ -27,6 +27,12 @@ pub struct Recipe {
     pub crafting_time: f64,
     /// Consumed ingredients (never includes the synthetic "Time" entry)
     pub ingredients: Vec<Ingredient>,
+    /// Wiki page that defined this recipe.
+    #[serde(default)]
+    pub source_page: Option<String>,
+    /// `true` if this recipe comes from Space Age content.
+    #[serde(default)]
+    pub space_age: bool,
 }
 
 impl Recipe {

@@ -130,6 +130,7 @@ pub fn parse_all_recipes(item_name: &str, wikitext: &str) -> Vec<Recipe> {
     }
 
     recipes.extend(parse_wikitable_recipes(item_name, wikitext));
+    recipes.extend(parse_inline_recipe_rows(item_name, wikitext));
 
     recipes
 }
@@ -198,10 +199,64 @@ fn parse_wikitable_recipes(item_name: &str, wikitext: &str) -> Vec<Recipe> {
             outputs,
             crafting_time,
             ingredients: real_ingredients,
+            source_page: None,
+            space_age: false,
         });
     }
 
     recipes
+}
+
+fn parse_inline_recipe_rows(item_name: &str, wikitext: &str) -> Vec<Recipe> {
+    let mut recipes = Vec::new();
+
+    for line in wikitext.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') || !trimmed.contains("Recipe:") || !trimmed.contains('→') {
+            continue;
+        }
+
+        let cells = split_top_level_cells(trimmed);
+        if cells.len() < 2 {
+            continue;
+        }
+
+        let recipe_cell = &cells[1];
+        let Some((input_cell, output_cell)) = recipe_cell.split_once('→') else {
+            continue;
+        };
+
+        let mut crafting_time = 1.0;
+        let mut ingredients = Vec::new();
+        for ing in parse_icon_cell(input_cell) {
+            if ing.name.eq_ignore_ascii_case("Time") {
+                crafting_time = ing.amount;
+            } else {
+                ingredients.push(ing);
+            }
+        }
+
+        let outputs = parse_icon_cell(output_cell);
+        if outputs.is_empty() {
+            continue;
+        }
+
+        recipes.push(Recipe {
+            outputs,
+            crafting_time,
+            ingredients,
+            source_page: None,
+            space_age: false,
+        });
+    }
+
+    // Inline recipe rows are mostly relevant for special pages like Barrel,
+    // so avoid duplicating infobox recipes on ordinary item pages.
+    if item_name == "Barrel" {
+        recipes
+    } else {
+        Vec::new()
+    }
 }
 
 fn recipe_name_candidates(item_name: &str) -> Vec<&str> {
@@ -350,11 +405,15 @@ fn process_cell_labels(cell: &str) -> Vec<String> {
 
 fn canonicalize_table_name(name: &str) -> String {
     match name.trim().to_ascii_lowercase().as_str() {
+        "empty barrel" => "Barrel".to_owned(),
         "time" => "Time".to_owned(),
         "water" => "Water".to_owned(),
         "steam" => "Steam".to_owned(),
         "coal" => "Coal".to_owned(),
         "crude oil" => "Crude oil".to_owned(),
+        "steel plate" => "Steel plate".to_owned(),
+        "iron plate" => "Iron plate".to_owned(),
+        "copper plate" => "Copper plate".to_owned(),
         "heavy oil" => "Heavy oil".to_owned(),
         "light oil" => "Light oil".to_owned(),
         "petroleum gas" => "Petroleum gas".to_owned(),
@@ -491,6 +550,8 @@ fn parse_recipe_str(item_name: &str, recipe_str: &str) -> Option<Recipe> {
         outputs,
         crafting_time,
         ingredients,
+        source_page: None,
+        space_age: false,
     })
 }
 

@@ -33,6 +33,7 @@ const EXTRA_PAGES: &[&str] = &[
     "Solid fuel from light oil",
     "Solid fuel from petroleum gas",
     "Lubricant",
+    "Barrel",
     "Uranium processing",
     "Kovarex enrichment process",
     "Nuclear fuel reprocessing",
@@ -50,6 +51,22 @@ const PROCESS_PAGES: &[&str] = &[
     "Uranium processing",
     "Kovarex enrichment process",
     "Nuclear fuel reprocessing",
+];
+
+const CONCEPT_PAGES: &[&str] = &[
+    "Belt transport system",
+    "Circuit network",
+    "Electric system",
+    "Equipment modules",
+    "Fluid system",
+    "Inserters",
+    "Logistic network",
+    "Module",
+    "Power production",
+    "Science pack",
+    "Stack",
+    "Storage",
+    "Tile",
 ];
 
 const CACHE_FILE: &str = "factorio_db.json";
@@ -101,7 +118,8 @@ async fn main() -> anyhow::Result<()> {
             db.items.remove(name);
         }
         
-        // Remove recipes for SA items, and recipes that depend on SA items
+        // Remove recipes for SA items, including expansion-only process pages
+        // that produce otherwise base-game outputs.
         db.recipes.retain(|output_name, recipes| {
             if sa_items.contains(output_name) {
                 return false;
@@ -109,7 +127,14 @@ async fn main() -> anyhow::Result<()> {
             
             // Filter individual recipes for base-game items
             recipes.retain(|recipe| {
-                recipe.ingredients.iter().all(|ing| !sa_items.contains(&ing.name))
+                !recipe.space_age
+                    && recipe
+                        .source_page
+                        .as_ref()
+                        .map(|page| !sa_items.contains(page))
+                        .unwrap_or(true)
+                    && recipe.outputs.iter().all(|out| !sa_items.contains(&out.name))
+                    && recipe.ingredients.iter().all(|ing| !sa_items.contains(&ing.name))
             });
             
             // Keep the item entry only if it still has at least one valid recipe
@@ -122,6 +147,8 @@ async fn main() -> anyhow::Result<()> {
         println!("â–¶ Including Space Age items and recipes â€¦");
         println!();
     }
+
+    prune_unconnected_items(&mut db);
 
     // Results
     db.print_summary();
@@ -165,6 +192,8 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
     for &page in EXTRA_PAGES {
         all_item_names.push(page.to_owned());
     }
+
+    all_item_names.retain(|name| !is_concept_page(name));
 
     // Deduplicate in case the same item appears in multiple categories.
     all_item_names.sort();
@@ -234,7 +263,7 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
 
         match wikitext {
             None => {
-                if is_process_page(item_name) {
+                if is_process_page(item_name) || is_concept_page(item_name) {
                     continue;
                 }
 
@@ -295,7 +324,14 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                     }
                 }
 
-                if !is_process_page(item_name) {
+                let recipes = parser::parse_all_recipes(item_name, wikitext);
+                let has_infobox_identity = internal_name.is_some() || prototype_type.is_some();
+                let should_track_item =
+                    !is_process_page(item_name)
+                    && !is_concept_page(item_name)
+                    && (has_infobox_identity || !recipes.is_empty());
+
+                if should_track_item {
                     db.add_item(Item {
                         name: item_name.clone(),
                         internal_name,
@@ -306,16 +342,74 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                     });
                 }
 
-                for recipe in parser::parse_all_recipes(item_name, wikitext) {
+                for mut recipe in recipes {
+                    recipe.source_page = Some(item_name.clone());
+                    recipe.space_age = space_age;
                     db.add_recipe(recipe);
                 }
             }
         }
     }
 
+    prune_concept_pages(&mut db);
+
     Ok(db)
 }
 
 fn is_process_page(item_name: &str) -> bool {
     PROCESS_PAGES.contains(&item_name)
+}
+
+fn is_concept_page(item_name: &str) -> bool {
+    CONCEPT_PAGES.contains(&item_name)
+}
+
+fn prune_concept_pages(db: &mut Database) {
+    for &name in CONCEPT_PAGES {
+        db.items.remove(name);
+        db.recipes.remove(name);
+    }
+
+    db.recipes.retain(|output_name, recipes| {
+        if is_concept_page(output_name) {
+            return false;
+        }
+
+        recipes.retain(|recipe| {
+            recipe.ingredients.iter().all(|ing| !is_concept_page(&ing.name))
+                && recipe.outputs.iter().all(|out| !is_concept_page(&out.name))
+        });
+
+        !recipes.is_empty()
+    });
+}
+
+fn prune_unconnected_items(db: &mut Database) {
+    let mut connected: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for (output_name, recipes) in &db.recipes {
+        connected.insert(output_name.clone());
+        for recipe in recipes {
+            for ing in &recipe.ingredients {
+                connected.insert(ing.name.clone());
+            }
+            for out in &recipe.outputs {
+                connected.insert(out.name.clone());
+            }
+        }
+    }
+
+    db.items.retain(|name, _| connected.contains(name));
+    db.recipes.retain(|output_name, recipes| {
+        if !connected.contains(output_name) {
+            return false;
+        }
+
+        recipes.retain(|recipe| {
+            recipe.ingredients.iter().all(|ing| connected.contains(&ing.name))
+                && recipe.outputs.iter().all(|out| connected.contains(&out.name))
+        });
+
+        !recipes.is_empty()
+    });
 }
