@@ -38,6 +38,20 @@ const EXTRA_PAGES: &[&str] = &[
     "Nuclear fuel reprocessing",
 ];
 
+const PROCESS_PAGES: &[&str] = &[
+    "Basic oil processing",
+    "Advanced oil processing",
+    "Coal liquefaction",
+    "Heavy oil cracking to light oil",
+    "Light oil cracking to petroleum gas",
+    "Solid fuel from heavy oil",
+    "Solid fuel from light oil",
+    "Solid fuel from petroleum gas",
+    "Uranium processing",
+    "Kovarex enrichment process",
+    "Nuclear fuel reprocessing",
+];
+
 const CACHE_FILE: &str = "factorio_db.json";
 const REPORT_FILE: &str = "report.html";
 const ICONS_DIR: &str = "icons";
@@ -46,7 +60,7 @@ const ICONS_DIR: &str = "icons";
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let force_refresh = args.iter().any(|arg| arg == "--refresh");
-    let base_only = args.iter().any(|arg| arg == "--base-only");
+    let include_space_age = args.iter().any(|arg| arg == "--include-space-age");
 
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     println!("  Factorio Recipe Fetcher");
@@ -76,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
         println!();
     }
 
-    if base_only {
+    if !include_space_age {
         println!("▶ Filtering to base-game items only …");
         let sa_items: std::collections::HashSet<String> = db.items.values()
             .filter(|i| i.space_age)
@@ -103,6 +117,9 @@ async fn main() -> anyhow::Result<()> {
         });
 
         println!("  Removed {} Space Age item(s) and their specific recipes.", sa_items.len());
+        println!();
+    } else {
+        println!("â–¶ Including Space Age items and recipes â€¦");
         println!();
     }
 
@@ -217,6 +234,10 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
 
         match wikitext {
             None => {
+                if is_process_page(item_name) {
+                    continue;
+                }
+
                 db.add_item(Item {
                     name: item_name.clone(),
                     internal_name: None,
@@ -274,14 +295,16 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                     }
                 }
 
-                db.add_item(Item {
-                    name: item_name.clone(),
-                    internal_name,
-                    prototype_type,
-                    category,
-                    image: found_filename,
-                    space_age,
-                });
+                if !is_process_page(item_name) {
+                    db.add_item(Item {
+                        name: item_name.clone(),
+                        internal_name,
+                        prototype_type,
+                        category,
+                        image: found_filename,
+                        space_age,
+                    });
+                }
 
                 for recipe in parser::parse_all_recipes(item_name, wikitext) {
                     db.add_recipe(recipe);
@@ -291,4 +314,8 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
     }
 
     Ok(db)
+}
+
+fn is_process_page(item_name: &str) -> bool {
+    PROCESS_PAGES.contains(&item_name)
 }
