@@ -1,6 +1,7 @@
 use crate::db::Database;
 use std::fs::File;
 use std::io::Write;
+use std::collections::HashSet;
 
 pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()> {
     let mut file = File::create(file_path)?;
@@ -11,7 +12,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     
     // Calculate Tiers for layout
     let tiers = db.calculate_tiers();
-    const GRAPH_MAX_TIER: usize = 1;
+    const GRAPH_MAX_TIER: usize = usize::MAX;
 
     // Prepare Graph Data
     let mut elements = Vec::new();
@@ -41,6 +42,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     }
 
     // Add Edges
+    let mut directed_edges: HashSet<(String, String)> = HashSet::new();
     for (target_name, recipes) in &db.recipes {
         let Some(target_tier) = tiers.get(target_name).copied() else { continue; };
         if target_tier > GRAPH_MAX_TIER || !db.items.contains_key(target_name) { continue; }
@@ -48,15 +50,45 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
             for ing in &recipe.ingredients {
                 let Some(source_tier) = tiers.get(&ing.name).copied() else { continue; };
                 if source_tier <= GRAPH_MAX_TIER && db.items.contains_key(&ing.name) {
-                    elements.push(serde_json::json!({
-                        "data": {
-                            "source": ing.name,
-                            "target": target_name
-                        }
-                    }));
+                    directed_edges.insert((ing.name.clone(), target_name.clone()));
                 }
             }
         }
+    }
+
+    let mut emitted_edges: HashSet<(String, String)> = HashSet::new();
+    for (source, target) in &directed_edges {
+        if emitted_edges.contains(&(source.clone(), target.clone())) {
+            continue;
+        }
+
+        let reverse = (target.clone(), source.clone());
+        let bidirectional = source != target && directed_edges.contains(&reverse);
+
+        let (edge_source, edge_target) = if bidirectional {
+            let source_tier = tiers.get(source).copied().unwrap_or(usize::MAX);
+            let target_tier = tiers.get(target).copied().unwrap_or(usize::MAX);
+            if source_tier < target_tier || (source_tier == target_tier && source <= target) {
+                (source.clone(), target.clone())
+            } else {
+                (target.clone(), source.clone())
+            }
+        } else {
+            (source.clone(), target.clone())
+        };
+
+        emitted_edges.insert((source.clone(), target.clone()));
+        if bidirectional {
+            emitted_edges.insert(reverse);
+        }
+
+        elements.push(serde_json::json!({
+            "data": {
+                "source": edge_source,
+                "target": edge_target,
+                "bidirectional": bidirectional
+            }
+        }));
     }
 
     let elements_json = serde_json::to_string(&elements)?;
@@ -111,7 +143,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "    <div id=\"graph-container\">")?;
     writeln!(file, "        <div class=\"graph-controls\">")?;
     writeln!(file, "            <button onclick=\"resetGraph()\">Reset View</button>")?;
-    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Temporary graph focus: tier 0 raw resources and tier 1 direct products only.</span>")?;
+    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Temporary graph focus removed: showing all tiers.</span>")?;
     writeln!(file, "        </div>")?;
     writeln!(file, "        <div id=\"cy\"></div>")?;
     writeln!(file, "    </div>")?;
@@ -172,9 +204,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "    <script>")?;
     writeln!(file, "        const elements = {};", elements_json)?;
     writeln!(file, "        const NODE_SIZE = 32;")?;
-    writeln!(file, "        const RING_PADDING = 40;")?;
-    writeln!(file, "        const MIN_RING_RADIUS = 90;")?;
-    writeln!(file, "        const TWO_PI = Math.PI * 2;")?;
+    writeln!(file, "        const ROW_GAP = 150;")?;
+    writeln!(file, "        const COLUMN_GAP = 56;")?;
     writeln!(file, "        const byId = new Map(elements.filter(el => el.data && el.data.id).map(el => [el.data.id, el.data]));")?;
     writeln!(file, "        const edgePairs = elements.filter(el => el.data && el.data.source && el.data.target).map(el => [el.data.source, el.data.target]);")?;
     writeln!(file, "")?;
@@ -301,20 +332,12 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "            const rings = optimiseRingOrdering();")?;
     writeln!(file, "            const positions = {{}};")?;
     writeln!(file, "            for (const [level, nodes] of rings.entries()) {{")?;
-    writeln!(file, "                const circumferenceRadius = nodes.length <= 1 ? 0 : (nodes.length * (NODE_SIZE + RING_PADDING)) / TWO_PI;")?;
-    writeln!(file, "                const radius = level === 0 ? 0 : Math.max(MIN_RING_RADIUS * level, circumferenceRadius);")?;
-    writeln!(file, "                if (level === 0) {{")?;
-    writeln!(file, "                    if (nodes.length === 1) {{ positions[nodes[0]] = {{ x: 0, y: 0 }}; continue; }}")?;
-    writeln!(file, "                    const centreRadius = Math.max(30, Math.sqrt(nodes.length) * (NODE_SIZE + 6));")?;
-    writeln!(file, "                    nodes.forEach((id, idx) => {{")?;
-    writeln!(file, "                        const angle = (idx / nodes.length) * TWO_PI - Math.PI / 2;")?;
-    writeln!(file, "                        positions[id] = {{ x: Math.cos(angle) * centreRadius, y: Math.sin(angle) * centreRadius }};")?;
-    writeln!(file, "                    }});")?;
-    writeln!(file, "                    continue;")?;
-    writeln!(file, "                }}")?;
+    writeln!(file, "                const spacing = Math.max(COLUMN_GAP, NODE_SIZE + 24);")?;
+    writeln!(file, "                const rowWidth = Math.max(0, (nodes.length - 1) * spacing);")?;
+    writeln!(file, "                const y = level * ROW_GAP;")?;
     writeln!(file, "                nodes.forEach((id, idx) => {{")?;
-    writeln!(file, "                    const angle = (idx / nodes.length) * TWO_PI - Math.PI / 2;")?;
-    writeln!(file, "                    positions[id] = {{ x: Math.cos(angle) * radius, y: Math.sin(angle) * radius }};")?;
+    writeln!(file, "                    const x = idx * spacing - rowWidth / 2;")?;
+    writeln!(file, "                    positions[id] = {{ x, y }};")?;
     writeln!(file, "                }});")?;
     writeln!(file, "            }}")?;
     writeln!(file, "            return positions;")?;
@@ -326,6 +349,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                window.cy = cytoscape({{")?;
     writeln!(file, "                    container: document.getElementById('cy'),")?;
     writeln!(file, "                    elements: elements,")?;
+    writeln!(file, "                    autoungrabify: true,")?;
     writeln!(file, "                    style: [")?;
     writeln!(file, "                        {{ selector: 'node', style: {{")?;
     writeln!(file, "                            'label': 'data(label)',")?;
@@ -349,8 +373,13 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                            'line-color': '#555',")?;
     writeln!(file, "                            'target-arrow-color': '#555',")?;
     writeln!(file, "                            'target-arrow-shape': 'triangle',")?;
+    writeln!(file, "                            'source-arrow-color': '#555',")?;
+    writeln!(file, "                            'source-arrow-shape': 'none',")?;
     writeln!(file, "                            'curve-style': 'bezier',")?;
     writeln!(file, "                            'opacity': 0.5")?;
+    writeln!(file, "                        }} }},")?;
+    writeln!(file, "                        {{ selector: 'edge[bidirectional]', style: {{")?;
+    writeln!(file, "                            'source-arrow-shape': 'triangle'")?;
     writeln!(file, "                        }} }},")?;
     writeln!(file, "                        {{ selector: 'node:selected', style: {{")?;
     writeln!(file, "                            'background-color': '#e77e23',")?;
@@ -362,6 +391,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                        {{ selector: 'edge.highlighted', style: {{")?;
     writeln!(file, "                            'line-color': '#ff9f43',")?;
     writeln!(file, "                            'target-arrow-color': '#ff9f43',")?;
+    writeln!(file, "                            'source-arrow-color': '#ff9f43',")?;
     writeln!(file, "                            'width': 4,")?;
     writeln!(file, "                            'opacity': 1")?;
     writeln!(file, "                        }} }},")?;
@@ -382,7 +412,39 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                    }}")?;
     writeln!(file, "                }});")?;
 
+    writeln!(file, "                const container = cy.container();")?;
+    writeln!(file, "                container.style.touchAction = 'none';")?;
+    writeln!(file, "                let panState = null;")?;
+    writeln!(file, "                let suppressNextTap = false;")?;
+    writeln!(file, "                const dragThreshold = 4;")?;
+    writeln!(file, "                container.addEventListener('pointerdown', function(e) {{")?;
+    writeln!(file, "                    panState = {{ pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false }};")?;
+    writeln!(file, "                    container.setPointerCapture(e.pointerId);")?;
+    writeln!(file, "                }});")?;
+    writeln!(file, "                container.addEventListener('pointermove', function(e) {{")?;
+    writeln!(file, "                    if (!panState || panState.pointerId !== e.pointerId) return;")?;
+    writeln!(file, "                    const dx = e.clientX - panState.lastX;")?;
+    writeln!(file, "                    const dy = e.clientY - panState.lastY;")?;
+    writeln!(file, "                    if (!panState.moved) {{")?;
+    writeln!(file, "                        const totalDx = e.clientX - panState.startX;")?;
+    writeln!(file, "                        const totalDy = e.clientY - panState.startY;")?;
+    writeln!(file, "                        if (Math.hypot(totalDx, totalDy) >= dragThreshold) panState.moved = true;")?;
+    writeln!(file, "                    }}")?;
+    writeln!(file, "                    if (dx !== 0 || dy !== 0) cy.panBy({{ x: dx, y: dy }});")?;
+    writeln!(file, "                    panState.lastX = e.clientX;")?;
+    writeln!(file, "                    panState.lastY = e.clientY;")?;
+    writeln!(file, "                }});")?;
+    writeln!(file, "                function endPan(e) {{")?;
+    writeln!(file, "                    if (!panState || panState.pointerId !== e.pointerId) return;")?;
+    writeln!(file, "                    if (panState.moved) suppressNextTap = true;")?;
+    writeln!(file, "                    if (container.hasPointerCapture(e.pointerId)) container.releasePointerCapture(e.pointerId);")?;
+    writeln!(file, "                    panState = null;")?;
+    writeln!(file, "                }}")?;
+    writeln!(file, "                container.addEventListener('pointerup', endPan);")?;
+    writeln!(file, "                container.addEventListener('pointercancel', endPan);")?;
+
     writeln!(file, "                cy.on('tap', 'node', function(e) {{")?;
+    writeln!(file, "                    if (suppressNextTap) {{ suppressNextTap = false; return; }}")?;
     writeln!(file, "                    const node = e.target;")?;
     writeln!(file, "                    cy.elements().removeClass('highlighted');")?;
     writeln!(file, "                    node.neighborhood().addClass('highlighted');")?;
