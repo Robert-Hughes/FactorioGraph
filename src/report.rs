@@ -11,6 +11,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     
     // Calculate Tiers for layout
     let tiers = db.calculate_tiers();
+    let max_tier = tiers.values().copied().max().unwrap_or(0);
 
     // Prepare Graph Data
     let mut elements = Vec::new();
@@ -22,6 +23,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
             .unwrap_or_else(|| "".to_string());
         
         let tier = tiers.get(name).cloned().unwrap_or(0);
+        let radial_level = max_tier.saturating_sub(tier);
         
         elements.push(serde_json::json!({
             "data": {
@@ -29,7 +31,8 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
                 "label": name,
                 "image": icon_path,
                 "hasImage": !icon_path.is_empty(),
-                "tier": tier
+                "tier": tier,
+                "radialLevel": radial_level
             }
         }));
     }
@@ -60,8 +63,6 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">")?;
     writeln!(file, "    <title>Factorio Recipe Report</title>")?;
     writeln!(file, "    <script src=\"https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js\"></script>")?;
-    writeln!(file, "    <script src=\"https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js\"></script>")?;
-    writeln!(file, "    <script src=\"https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.min.js\"></script>")?;
     writeln!(file, "    <style>")?;
     writeln!(file, "        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #ddd; max-width: 1600px; margin: 0 auto; padding: 20px; background-color: #1a1a1a; }}")?;
     writeln!(file, "        h1, h2, h3 {{ color: #e77e23; border-bottom: 2px solid #444; padding-bottom: 10px; }}")?;
@@ -105,7 +106,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "    <div id=\"graph-container\">")?;
     writeln!(file, "        <div class=\"graph-controls\">")?;
     writeln!(file, "            <button onclick=\"resetGraph()\">Reset View</button>")?;
-    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Tier-Based Layout (Dagre) • Drag to pan • Scroll to zoom</span>")?;
+    writeln!(file, "            <span style=\"font-size: 0.75em; color: #aaa; margin-left: 15px;\">Radial tier layout: raw resources in centre, higher tiers in outer rings.</span>")?;
     writeln!(file, "        </div>")?;
     writeln!(file, "        <div id=\"cy\"></div>")?;
     writeln!(file, "    </div>")?;
@@ -165,9 +166,156 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
 
     writeln!(file, "    <script>")?;
     writeln!(file, "        const elements = {};", elements_json)?;
+    writeln!(file, "        const RING_GAP = 170;")?;
+    writeln!(file, "        const MIN_RADIUS = 70;")?;
+    writeln!(file, "        const TWO_PI = Math.PI * 2;")?;
+    writeln!(file, "        const byId = new Map(elements.filter(el => el.data && el.data.id).map(el => [el.data.id, el.data]));")?;
+    writeln!(file, "        const edgePairs = elements.filter(el => el.data && el.data.source && el.data.target).map(el => [el.data.source, el.data.target]);")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function buildRings() {{")?;
+    writeln!(file, "            const rings = new Map();")?;
+    writeln!(file, "            for (const el of elements) {{")?;
+    writeln!(file, "                if (!el.data || !el.data.id) continue;")?;
+    writeln!(file, "                const level = el.data.radialLevel || 0;")?;
+    writeln!(file, "                if (!rings.has(level)) rings.set(level, []);")?;
+    writeln!(file, "                rings.get(level).push(el.data.id);")?;
+    writeln!(file, "            }}")?;
+    writeln!(file, "            for (const nodes of rings.values()) nodes.sort((a, b) => a.localeCompare(b));")?;
+    writeln!(file, "            return new Map([...rings.entries()].sort((a, b) => a[0] - b[0]));")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function buildAdjacency() {{")?;
+    writeln!(file, "            const neighbors = new Map();")?;
+    writeln!(file, "            for (const [source, target] of edgePairs) {{")?;
+    writeln!(file, "                if (!neighbors.has(source)) neighbors.set(source, new Set());")?;
+    writeln!(file, "                if (!neighbors.has(target)) neighbors.set(target, new Set());")?;
+    writeln!(file, "                neighbors.get(source).add(target);")?;
+    writeln!(file, "                neighbors.get(target).add(source);")?;
+    writeln!(file, "            }}")?;
+    writeln!(file, "            return neighbors;")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function ringOrderMap(rings) {{")?;
+    writeln!(file, "            const order = new Map();")?;
+    writeln!(file, "            for (const [level, nodes] of rings.entries()) {{")?;
+    writeln!(file, "                const idxMap = new Map();")?;
+    writeln!(file, "                nodes.forEach((id, idx) => idxMap.set(id, idx));")?;
+    writeln!(file, "                order.set(level, idxMap);")?;
+    writeln!(file, "            }}")?;
+    writeln!(file, "            return order;")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function median(values) {{")?;
+    writeln!(file, "            if (!values.length) return null;")?;
+    writeln!(file, "            const sorted = [...values].sort((a, b) => a - b);")?;
+    writeln!(file, "            const mid = Math.floor(sorted.length / 2);")?;
+    writeln!(file, "            return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function reorderRing(rings, neighbors, level, referenceLevels) {{")?;
+    writeln!(file, "            const nodes = rings.get(level);")?;
+    writeln!(file, "            if (!nodes || nodes.length < 3) return;")?;
+    writeln!(file, "            const order = ringOrderMap(rings);")?;
+    writeln!(file, "            const scored = nodes.map((id, idx) => {{")?;
+    writeln!(file, "                const refs = [];")?;
+    writeln!(file, "                const linked = neighbors.get(id) || new Set();")?;
+    writeln!(file, "                for (const other of linked) {{")?;
+    writeln!(file, "                    const otherData = byId.get(other);")?;
+    writeln!(file, "                    if (!otherData || !referenceLevels.includes(otherData.radialLevel || 0)) continue;")?;
+    writeln!(file, "                    const refOrder = order.get(otherData.radialLevel || 0);")?;
+    writeln!(file, "                    if (refOrder && refOrder.has(other)) refs.push(refOrder.get(other));")?;
+    writeln!(file, "                }}")?;
+    writeln!(file, "                const target = median(refs);")?;
+    writeln!(file, "                return {{ id, target: target === null ? idx : target, fallback: idx }};")?;
+    writeln!(file, "            }});")?;
+    writeln!(file, "            scored.sort((a, b) => a.target - b.target || a.fallback - b.fallback || a.id.localeCompare(b.id));")?;
+    writeln!(file, "            rings.set(level, scored.map(item => item.id));")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function countCrossingsBetween(rings, innerLevel, outerLevel) {{")?;
+    writeln!(file, "            const innerOrder = ringOrderMap(rings).get(innerLevel);")?;
+    writeln!(file, "            const outerOrder = ringOrderMap(rings).get(outerLevel);")?;
+    writeln!(file, "            if (!innerOrder || !outerOrder) return 0;")?;
+    writeln!(file, "            const layerEdges = [];")?;
+    writeln!(file, "            for (const [source, target] of edgePairs) {{")?;
+    writeln!(file, "                const s = byId.get(source);")?;
+    writeln!(file, "                const t = byId.get(target);")?;
+    writeln!(file, "                if (!s || !t) continue;")?;
+    writeln!(file, "                const sLevel = s.radialLevel || 0;")?;
+    writeln!(file, "                const tLevel = t.radialLevel || 0;")?;
+    writeln!(file, "                if (sLevel === innerLevel && tLevel === outerLevel) layerEdges.push([innerOrder.get(source), outerOrder.get(target)]);")?;
+    writeln!(file, "                if (tLevel === innerLevel && sLevel === outerLevel) layerEdges.push([innerOrder.get(target), outerOrder.get(source)]);")?;
+    writeln!(file, "            }}")?;
+    writeln!(file, "            let crossings = 0;")?;
+    writeln!(file, "            for (let i = 0; i < layerEdges.length; i++) {{")?;
+    writeln!(file, "                for (let j = i + 1; j < layerEdges.length; j++) {{")?;
+    writeln!(file, "                    const [a1, b1] = layerEdges[i];")?;
+    writeln!(file, "                    const [a2, b2] = layerEdges[j];")?;
+    writeln!(file, "                    if ((a1 - a2) * (b1 - b2) < 0) crossings++;")?;
+    writeln!(file, "                }}")?;
+    writeln!(file, "            }}")?;
+    writeln!(file, "            return crossings;")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function totalCrossings(rings) {{")?;
+    writeln!(file, "            const levels = [...rings.keys()].sort((a, b) => a - b);")?;
+    writeln!(file, "            let total = 0;")?;
+    writeln!(file, "            for (let i = 0; i < levels.length - 1; i++) total += countCrossingsBetween(rings, levels[i], levels[i + 1]);")?;
+    writeln!(file, "            return total;")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function improveRingBySwaps(rings, level) {{")?;
+    writeln!(file, "            const nodes = rings.get(level);")?;
+    writeln!(file, "            if (!nodes || nodes.length < 3) return;")?;
+    writeln!(file, "            let improved = true;")?;
+    writeln!(file, "            while (improved) {{")?;
+    writeln!(file, "                improved = false;")?;
+    writeln!(file, "                for (let i = 0; i < nodes.length - 1; i++) {{")?;
+    writeln!(file, "                    const before = totalCrossings(rings);")?;
+    writeln!(file, "                    [nodes[i], nodes[i + 1]] = [nodes[i + 1], nodes[i]];")?;
+    writeln!(file, "                    const after = totalCrossings(rings);")?;
+    writeln!(file, "                    if (after < before) {{ improved = true; }} else {{ [nodes[i], nodes[i + 1]] = [nodes[i + 1], nodes[i]]; }}")?;
+    writeln!(file, "                }}")?;
+    writeln!(file, "            }}")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function optimiseRingOrdering() {{")?;
+    writeln!(file, "            const rings = buildRings();")?;
+    writeln!(file, "            const neighbors = buildAdjacency();")?;
+    writeln!(file, "            const levels = [...rings.keys()].sort((a, b) => a - b);")?;
+    writeln!(file, "            for (let pass = 0; pass < 6; pass++) {{")?;
+    writeln!(file, "                for (let i = 1; i < levels.length; i++) reorderRing(rings, neighbors, levels[i], [levels[i - 1]]);")?;
+    writeln!(file, "                for (let i = levels.length - 2; i >= 0; i--) reorderRing(rings, neighbors, levels[i], [levels[i + 1]]);")?;
+    writeln!(file, "                for (const level of levels) improveRingBySwaps(rings, level);")?;
+    writeln!(file, "            }}")?;
+    writeln!(file, "            return rings;")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "")?;
+    writeln!(file, "        function buildPresetPositions() {{")?;
+    writeln!(file, "            const rings = optimiseRingOrdering();")?;
+    writeln!(file, "            const positions = {{}};")?;
+    writeln!(file, "            for (const [level, nodes] of rings.entries()) {{")?;
+    writeln!(file, "                const radius = level === 0 ? 0 : MIN_RADIUS + (level - 1) * RING_GAP;")?;
+    writeln!(file, "                if (level === 0) {{")?;
+    writeln!(file, "                    if (nodes.length === 1) {{ positions[nodes[0]] = {{ x: 0, y: 0 }}; continue; }}")?;
+    writeln!(file, "                    const centreRadius = Math.max(28, 18 * Math.sqrt(nodes.length));")?;
+    writeln!(file, "                    nodes.forEach((id, idx) => {{")?;
+    writeln!(file, "                        const angle = (idx / nodes.length) * TWO_PI - Math.PI / 2;")?;
+    writeln!(file, "                        positions[id] = {{ x: Math.cos(angle) * centreRadius, y: Math.sin(angle) * centreRadius }};")?;
+    writeln!(file, "                    }});")?;
+    writeln!(file, "                    continue;")?;
+    writeln!(file, "                }}")?;
+    writeln!(file, "                nodes.forEach((id, idx) => {{")?;
+    writeln!(file, "                    const angle = (idx / nodes.length) * TWO_PI - Math.PI / 2;")?;
+    writeln!(file, "                    positions[id] = {{ x: Math.cos(angle) * radius, y: Math.sin(angle) * radius }};")?;
+    writeln!(file, "                }});")?;
+    writeln!(file, "            }}")?;
+    writeln!(file, "            return positions;")?;
+    writeln!(file, "        }}")?;
     
     writeln!(file, "        document.addEventListener('DOMContentLoaded', function() {{")?;
     writeln!(file, "            try {{")?;
+    writeln!(file, "                const positions = buildPresetPositions();")?;
     writeln!(file, "                window.cy = cytoscape({{")?;
     writeln!(file, "                    container: document.getElementById('cy'),")?;
     writeln!(file, "                    elements: elements,")?;
@@ -219,10 +367,10 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                        }} }}")?;
     writeln!(file, "                    ],")?;
     writeln!(file, "                    layout: {{")?;
-    writeln!(file, "                        name: 'dagre',")?;
-    writeln!(file, "                        rankDir: 'LR',")?;
-    writeln!(file, "                        nodeSep: 80,")?;
-    writeln!(file, "                        rankSep: 300,")?;
+    writeln!(file, "                        name: 'preset',")?;
+    writeln!(file, "                        positions: function(node) {{ return positions[node.id()]; }},")?;
+    writeln!(file, "                        fit: true,")?;
+    writeln!(file, "                        padding: 80,")?;
     writeln!(file, "                        animate: false")?;
     writeln!(file, "                    }}")?;
     writeln!(file, "                }});")?;
