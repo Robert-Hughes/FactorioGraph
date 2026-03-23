@@ -19,7 +19,25 @@ const CATEGORIES: &[&str] = &[
     "Category:Equipment",
     "Category:Tool",
     "Category:Capsule",
+    "Category:Fluids",
 ];
+
+const EXTRA_PAGES: &[&str] = &[
+    "Oil refinery",
+    "Basic oil processing",
+    "Advanced oil processing",
+    "Coal liquefaction",
+    "Heavy oil cracking to light oil",
+    "Light oil cracking to petroleum gas",
+    "Solid fuel from heavy oil",
+    "Solid fuel from light oil",
+    "Solid fuel from petroleum gas",
+    "Lubricant",
+    "Uranium processing",
+    "Kovarex enrichment process",
+    "Nuclear fuel reprocessing",
+];
+
 const CACHE_FILE: &str = "factorio_db.json";
 const REPORT_FILE: &str = "report.html";
 const ICONS_DIR: &str = "icons";
@@ -126,6 +144,11 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
         all_item_names.extend(members);
     }
 
+    // Add extra process pages explicitly
+    for &page in EXTRA_PAGES {
+        all_item_names.push(page.to_owned());
+    }
+
     // Deduplicate in case the same item appears in multiple categories.
     all_item_names.sort();
     all_item_names.dedup();
@@ -144,14 +167,34 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
         .await
         .map_err(|e| anyhow::anyhow!("Failed to fetch infoboxes: {e}"))?;
 
+    let missing_names: Vec<&str> = all_item_names
+        .iter()
+        .filter(|n| !wikitexts.contains_key(n.as_str()))
+        .map(String::as_str)
+        .collect();
+
+    let page_wikitexts = if missing_names.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        println!(
+            "  Fetching regular wiki pages for {} item(s) without infobox pages ...",
+            missing_names.len()
+        );
+        client
+            .get_page_wikitexts(&missing_names)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch fallback pages: {e}"))?
+    };
+
     println!(
-        "  Successfully retrieved {} infobox page(s)",
-        wikitexts.len()
+        "  Successfully retrieved {} infobox page(s) and {} fallback page(s)",
+        wikitexts.len(),
+        page_wikitexts.len()
     );
 
     let missing_infobox_count = all_item_names
         .iter()
-        .filter(|n| !wikitexts.contains_key(n.as_str()))
+        .filter(|n| !wikitexts.contains_key(n.as_str()) && !page_wikitexts.contains_key(n.as_str()))
         .count();
 
     if missing_infobox_count > 0 {
@@ -168,7 +211,11 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
     println!("▶ Step 3/3 – Parsing infoboxes and downloading icons …");
 
     for item_name in &all_item_names {
-        match wikitexts.get(item_name.as_str()) {
+        let wikitext = wikitexts
+            .get(item_name.as_str())
+            .or_else(|| page_wikitexts.get(item_name.as_str()));
+
+        match wikitext {
             None => {
                 db.add_item(Item {
                     name: item_name.clone(),
@@ -187,10 +234,6 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                 let space_age = parser::parse_space_age(wikitext);
                 
                 // Determine icon filename:
-                // 1. Try "Item name.png" (standard wiki icon)
-                // 2. Try "Item_name.png" (underscored)
-                // 3. Try "item-name.png" (internal name)
-                // 4. Fall back to |image= field
                 let mut found_filename = None;
                 let variants = vec![
                     format!("{}.png", item_name),
@@ -214,7 +257,6 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                 }
 
                 if found_filename.is_none() {
-                    // Final fallback: check |image= field
                     if let Some(wikitext_image) = parser::parse_image(wikitext) {
                         let f = if !wikitext_image.contains('.') {
                             format!("{}.png", wikitext_image)
@@ -241,7 +283,7 @@ async fn fetch_from_wiki() -> anyhow::Result<Database> {
                     space_age,
                 });
 
-                if let Some(recipe) = parser::parse_recipe(item_name, wikitext) {
+                for recipe in parser::parse_all_recipes(item_name, wikitext) {
                     db.add_recipe(recipe);
                 }
             }

@@ -164,6 +164,7 @@ impl WikiClient {
                 ("action", "query".into()),
                 ("prop", "revisions".into()),
                 ("rvprop", "content".into()),
+                ("redirects", "1".into()),
                 // Request the modern slot-based format to suppress the
                 // deprecation warning MediaWiki emits for the legacy format.
                 ("rvslots", "main".into()),
@@ -175,6 +176,16 @@ impl WikiClient {
                 .get_json(&params)
                 .await
                 .with_context(|| format!("fetching infobox batch {}", batch_idx + 1))?;
+
+            // Build a map of target title -> source title using the "redirects" array
+            let mut redirect_map: HashMap<String, Vec<String>> = HashMap::new();
+            if let Some(redirects) = response["query"]["redirects"].as_array() {
+                for r in redirects {
+                    if let (Some(from), Some(to)) = (r["from"].as_str(), r["to"].as_str()) {
+                        redirect_map.entry(to.to_owned()).or_default().push(from.to_owned());
+                    }
+                }
+            }
 
             let pages = match response["query"]["pages"].as_object() {
                 Some(p) => p,
@@ -193,30 +204,125 @@ impl WikiClient {
                     continue;
                 }
 
-                // The title is e.g. "Infobox:Iron plate".
-                let full_title = match page["title"].as_str() {
+                // The title is e.g. "Infobox:Oil refinery".
+                let target_title = match page["title"].as_str() {
                     Some(t) => t,
                     None => continue,
                 };
 
-                // Strip the "Infobox:" namespace prefix to get the item name.
-                let item_name = full_title
-                    .strip_prefix("Infobox:")
-                    .unwrap_or(full_title)
-                    .to_owned();
-
-                // Try the modern rvslots format first, then fall back to the
-                // deprecated legacy format so we work with either API version.
+                // Try the modern rvslots format first
                 let wikitext = extract_wikitext(&page["revisions"][0]);
 
                 match wikitext {
                     Some(wt) if !wt.is_empty() => {
-                        results.insert(item_name, wt.to_owned());
+                        let mut aliases: Vec<&str> = vec![target_title];
+                        if let Some(sources) = redirect_map.get(target_title) {
+                            aliases.extend(sources.iter().map(String::as_str));
+                        }
+
+                        for requested_title in aliases {
+                            let item_name = requested_title
+                                .strip_prefix("Infobox:")
+                                .unwrap_or(requested_title)
+                                .to_owned();
+                            results.insert(item_name, wt.to_owned());
+                        }
                     }
                     _ => {
-                        // Revision exists but content is empty or unreadable –
-                        // not fatal, just skip.
-                        eprintln!("  [wiki] empty/missing wikitext for {full_title:?}");
+                        eprintln!("  [wiki] empty/missing wikitext for {target_title:?}");
+                    }
+                }
+            }
+
+            if batch_idx + 1 < total_batches {
+                tokio::time::sleep(REQUEST_DELAY).await;
+            }
+        }
+
+        Ok(results)
+    }
+
+    /// Batch-fetch raw wikitext for regular wiki pages in the main namespace.
+    ///
+    /// The result is keyed by the originally requested page title. Redirects are
+    /// resolved automatically, and the resolved page content is returned for
+    /// every requested alias that points to that page.
+    pub async fn get_page_wikitexts(
+        &self,
+        page_titles: &[&str],
+    ) -> anyhow::Result<HashMap<String, String>> {
+        let mut results: HashMap<String, String> = HashMap::new();
+
+        let total_batches = page_titles.chunks(BATCH_SIZE).count();
+
+        for (batch_idx, chunk) in page_titles.chunks(BATCH_SIZE).enumerate() {
+            println!(
+                "  Fetching page batch {}/{} ({} pages) ...",
+                batch_idx + 1,
+                total_batches,
+                chunk.len()
+            );
+
+            let titles_param = chunk.join("|");
+            let params: Vec<(&str, String)> = vec![
+                ("action", "query".into()),
+                ("prop", "revisions".into()),
+                ("rvprop", "content".into()),
+                ("redirects", "1".into()),
+                ("rvslots", "main".into()),
+                ("titles", titles_param),
+                ("format", "json".into()),
+            ];
+
+            let response = self
+                .get_json(&params)
+                .await
+                .with_context(|| format!("fetching page batch {}", batch_idx + 1))?;
+
+            let mut redirect_map: HashMap<String, Vec<String>> = HashMap::new();
+            if let Some(redirects) = response["query"]["redirects"].as_array() {
+                for r in redirects {
+                    if let (Some(from), Some(to)) = (r["from"].as_str(), r["to"].as_str()) {
+                        redirect_map.entry(to.to_owned()).or_default().push(from.to_owned());
+                    }
+                }
+            }
+
+            let pages = match response["query"]["pages"].as_object() {
+                Some(p) => p,
+                None => {
+                    eprintln!(
+                        "  [wiki] no pages object in page batch {} response; skipping",
+                        batch_idx + 1
+                    );
+                    continue;
+                }
+            };
+
+            for (_page_id, page) in pages {
+                if page.get("missing").is_some() {
+                    continue;
+                }
+
+                let target_title = match page["title"].as_str() {
+                    Some(t) => t,
+                    None => continue,
+                };
+
+                let wikitext = extract_wikitext(&page["revisions"][0]);
+                match wikitext {
+                    Some(wt) if !wt.is_empty() => {
+                        let mut aliases: Vec<&str> = vec![target_title];
+                        if let Some(sources) = redirect_map.get(target_title) {
+                            aliases.extend(sources.iter().map(String::as_str));
+                        }
+
+                        for requested_title in aliases {
+                            results.insert(requested_title.to_owned(), wt.to_owned());
+                        }
+                    }
+                    _ => {
+                        eprintln!("  [wiki] empty/missing wikitext for {target_title:?}");
                     }
                 }
             }
