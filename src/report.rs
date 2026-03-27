@@ -1,4 +1,5 @@
 use crate::db::Database;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::collections::HashSet;
@@ -56,6 +57,11 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
         }
     }
 
+    let mut consumer_counts: HashMap<String, usize> = HashMap::new();
+    for (source, _) in &directed_edges {
+        *consumer_counts.entry(source.clone()).or_default() += 1;
+    }
+
     let mut emitted_edges: HashSet<(String, String)> = HashSet::new();
     for (source, target) in &directed_edges {
         if emitted_edges.contains(&(source.clone(), target.clone())) {
@@ -92,6 +98,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     }
 
     let elements_json = serde_json::to_string(&elements)?;
+    let consumer_counts_json = serde_json::to_string(&consumer_counts)?;
 
     writeln!(file, "<!DOCTYPE html>")?;
     writeln!(file, "<html lang=\"en\">")?;
@@ -203,6 +210,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
 
     writeln!(file, "    <script>")?;
     writeln!(file, "        const elements = {};", elements_json)?;
+    writeln!(file, "        const consumerCounts = new Map(Object.entries({}));", consumer_counts_json)?;
     writeln!(file, "        const NODE_SIZE = 32;")?;
     writeln!(file, "        const ROW_GAP = 150;")?;
     writeln!(file, "        const COLUMN_GAP = 56;")?;
@@ -217,7 +225,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                if (!rings.has(level)) rings.set(level, []);")?;
     writeln!(file, "                rings.get(level).push(el.data.id);")?;
     writeln!(file, "            }}")?;
-    writeln!(file, "            for (const nodes of rings.values()) nodes.sort((a, b) => a.localeCompare(b));")?;
+    writeln!(file, "            for (const nodes of rings.values()) nodes.sort((a, b) => (Number(consumerCounts.get(b) || 0) - Number(consumerCounts.get(a) || 0)) || a.localeCompare(b));")?;
     writeln!(file, "            return new Map([...rings.entries()].sort((a, b) => a[0] - b[0]));")?;
     writeln!(file, "        }}")?;
     writeln!(file, "")?;
@@ -325,6 +333,13 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                for (let i = levels.length - 2; i >= 0; i--) reorderRing(rings, neighbors, levels[i], [levels[i + 1]]);")?;
     writeln!(file, "                for (const level of levels) improveRingBySwaps(rings, level);")?;
     writeln!(file, "            }}")?;
+    writeln!(file, "            for (const level of levels) {{")?;
+    writeln!(file, "                const nodes = rings.get(level);")?;
+    writeln!(file, "                if (!nodes) continue;")?;
+    writeln!(file, "                const ranked = nodes.map((id, idx) => ({{ id, idx, consumers: Number(consumerCounts.get(id) || 0) }}));")?;
+    writeln!(file, "                ranked.sort((a, b) => b.consumers - a.consumers || a.idx - b.idx || a.id.localeCompare(b.id));")?;
+    writeln!(file, "                rings.set(level, ranked.map(item => item.id));")?;
+    writeln!(file, "            }}")?;
     writeln!(file, "            return rings;")?;
     writeln!(file, "        }}")?;
     writeln!(file, "")?;
@@ -350,6 +365,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                    container: document.getElementById('cy'),")?;
     writeln!(file, "                    elements: elements,")?;
     writeln!(file, "                    autoungrabify: true,")?;
+    writeln!(file, "                    autounselectify: true,")?;
     writeln!(file, "                    style: [")?;
     writeln!(file, "                        {{ selector: 'node', style: {{")?;
     writeln!(file, "                            'label': 'data(label)',")?;
@@ -381,13 +397,6 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                        {{ selector: 'edge[bidirectional]', style: {{")?;
     writeln!(file, "                            'source-arrow-shape': 'triangle'")?;
     writeln!(file, "                        }} }},")?;
-    writeln!(file, "                        {{ selector: 'node:selected', style: {{")?;
-    writeln!(file, "                            'background-color': '#e77e23',")?;
-    writeln!(file, "                            'border-width': 3,")?;
-    writeln!(file, "                            'border-color': '#fff',")?;
-    writeln!(file, "                            'width': NODE_SIZE,")?;
-    writeln!(file, "                            'height': NODE_SIZE")?;
-    writeln!(file, "                        }} }},")?;
     writeln!(file, "                        {{ selector: 'edge.highlighted', style: {{")?;
     writeln!(file, "                            'line-color': '#ff9f43',")?;
     writeln!(file, "                            'target-arrow-color': '#ff9f43',")?;
@@ -416,6 +425,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                container.style.touchAction = 'none';")?;
     writeln!(file, "                let panState = null;")?;
     writeln!(file, "                let suppressNextTap = false;")?;
+    writeln!(file, "                let suppressTapReset = null;")?;
     writeln!(file, "                const dragThreshold = 4;")?;
     writeln!(file, "                container.addEventListener('pointerdown', function(e) {{")?;
     writeln!(file, "                    panState = {{ pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false }};")?;
@@ -436,7 +446,11 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                }});")?;
     writeln!(file, "                function endPan(e) {{")?;
     writeln!(file, "                    if (!panState || panState.pointerId !== e.pointerId) return;")?;
-    writeln!(file, "                    if (panState.moved) suppressNextTap = true;")?;
+    writeln!(file, "                    if (panState.moved) {{")?;
+    writeln!(file, "                        suppressNextTap = true;")?;
+    writeln!(file, "                        if (suppressTapReset) clearTimeout(suppressTapReset);")?;
+    writeln!(file, "                        suppressTapReset = setTimeout(function() {{ suppressNextTap = false; suppressTapReset = null; }}, 0);")?;
+    writeln!(file, "                    }}")?;
     writeln!(file, "                    if (container.hasPointerCapture(e.pointerId)) container.releasePointerCapture(e.pointerId);")?;
     writeln!(file, "                    panState = null;")?;
     writeln!(file, "                }}")?;
