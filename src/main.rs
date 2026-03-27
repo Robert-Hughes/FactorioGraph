@@ -5,7 +5,7 @@ mod parser;
 mod wiki;
 mod report;
 
-use db::{Database, Item};
+use db::{Database, Ingredient, Item, Recipe};
 use wiki::WikiClient;
 use std::path::Path;
 use std::fs;
@@ -85,6 +85,7 @@ async fn main() -> anyhow::Result<()> {
     println!();
 
     let mut db: Database;
+    let mut should_save_cache = false;
 
     if !force_refresh && Path::new(CACHE_FILE).exists() {
         println!("▶ Loading database from local cache ({}) …", CACHE_FILE);
@@ -99,8 +100,14 @@ async fn main() -> anyhow::Result<()> {
             println!("▶ No cache found – fetching data from wiki …");
         }
         db = fetch_from_wiki().await?;
+        should_save_cache = true;
         
-        println!("▶ Saving database to cache …");
+    }
+
+    apply_special_case_processes(&mut db);
+
+    if should_save_cache {
+        println!("â–¶ Saving database to cache â€¦");
         let json = serde_json::to_string_pretty(&db)?;
         fs::write(CACHE_FILE, json)?;
         println!("  Saved to {}.", CACHE_FILE);
@@ -412,4 +419,65 @@ fn prune_unconnected_items(db: &mut Database) {
 
         !recipes.is_empty()
     });
+}
+
+fn apply_special_case_processes(db: &mut Database) {
+    inject_boiler_steam_recipe(db);
+
+    // Model burner-furnace fuel explicitly using coal as the default fuel.
+    add_coal_to_recipe(db, "Iron plate", "Iron plate", 0.072);
+    add_coal_to_recipe(db, "Copper plate", "Copper plate", 0.072);
+    add_coal_to_recipe(db, "Stone brick", "Stone brick", 0.072);
+    add_coal_to_recipe(db, "Steel plate", "Steel plate", 0.36);
+}
+
+fn inject_boiler_steam_recipe(db: &mut Database) {
+    let already_present = db
+        .recipes_for("Steam")
+        .iter()
+        .any(|recipe| recipe.source_page.as_deref() == Some("Boiler"));
+    if already_present {
+        return;
+    }
+
+    db.add_recipe(Recipe {
+        outputs: vec![Ingredient {
+            name: "Steam".to_owned(),
+            amount: 60.0,
+        }],
+        crafting_time: 1.0,
+        ingredients: vec![
+            Ingredient {
+                name: "Water".to_owned(),
+                amount: 6.0,
+            },
+            Ingredient {
+                name: "Coal".to_owned(),
+                amount: 0.45,
+            },
+        ],
+        source_page: Some("Boiler".to_owned()),
+        space_age: false,
+    });
+}
+
+fn add_coal_to_recipe(db: &mut Database, output_name: &str, source_page: &str, coal_amount: f64) {
+    let Some(recipes) = db.recipes.get_mut(output_name) else {
+        return;
+    };
+
+    for recipe in recipes {
+        if recipe.source_page.as_deref() != Some(source_page) {
+            continue;
+        }
+
+        if recipe.ingredients.iter().any(|ing| ing.name == "Coal") {
+            continue;
+        }
+
+        recipe.ingredients.push(Ingredient {
+            name: "Coal".to_owned(),
+            amount: coal_amount,
+        });
+    }
 }
