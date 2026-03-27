@@ -23,6 +23,13 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
         let icon_path = item.image.as_ref()
             .map(|img| format!("icons/{}", img.replace(' ', "%20")))
             .unwrap_or_else(|| "".to_string());
+        let ingredient_count = db
+            .recipes_for(name)
+            .iter()
+            .map(|recipe| recipe.ingredients.len())
+            .min()
+            .unwrap_or(0);
+        let ingredient_bucket = ingredient_count.min(4);
         
         let tier = tiers.get(name).cloned().unwrap_or(0);
         if tier > GRAPH_MAX_TIER {
@@ -36,6 +43,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
                 "label": name,
                 "image": icon_path,
                 "hasImage": !icon_path.is_empty(),
+                "ingredientBucket": ingredient_bucket,
                 "tier": tier,
                 "radialLevel": radial_level
             }
@@ -366,6 +374,7 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                    elements: elements,")?;
     writeln!(file, "                    autoungrabify: true,")?;
     writeln!(file, "                    autounselectify: true,")?;
+    writeln!(file, "                    wheelSensitivity: 0.15,")?;
     writeln!(file, "                    style: [")?;
     writeln!(file, "                        {{ selector: 'node', style: {{")?;
     writeln!(file, "                            'label': 'data(label)',")?;
@@ -375,6 +384,10 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                            'text-halign': 'center',")?;
     writeln!(file, "                            'text-margin-y': '4px',")?;
     writeln!(file, "                            'background-color': '#444',")?;
+    writeln!(file, "                            'border-width': 0,")?;
+    writeln!(file, "                            'border-color': 'transparent',")?;
+    writeln!(file, "                            'shadow-blur': 0,")?;
+    writeln!(file, "                            'shadow-opacity': 0,")?;
     writeln!(file, "                            'width': NODE_SIZE,")?;
     writeln!(file, "                            'height': NODE_SIZE,")?;
     writeln!(file, "                            'shape': 'roundrectangle'")?;
@@ -383,6 +396,34 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                            'background-image': 'data(image)',")?;
     writeln!(file, "                            'background-fit': 'contain',")?;
     writeln!(file, "                            'background-opacity': 0")?;
+    writeln!(file, "                        }} }},")?;
+    writeln!(file, "                        {{ selector: 'node[ingredientBucket = 1]', style: {{")?;
+    writeln!(file, "                            'border-width': 2,")?;
+    writeln!(file, "                            'border-color': '#4caf50',")?;
+    writeln!(file, "                            'shadow-color': '#4caf50',")?;
+    writeln!(file, "                            'shadow-blur': 12,")?;
+    writeln!(file, "                            'shadow-opacity': 0.45")?;
+    writeln!(file, "                        }} }},")?;
+    writeln!(file, "                        {{ selector: 'node[ingredientBucket = 2]', style: {{")?;
+    writeln!(file, "                            'border-width': 2,")?;
+    writeln!(file, "                            'border-color': '#f1c40f',")?;
+    writeln!(file, "                            'shadow-color': '#f1c40f',")?;
+    writeln!(file, "                            'shadow-blur': 12,")?;
+    writeln!(file, "                            'shadow-opacity': 0.45")?;
+    writeln!(file, "                        }} }},")?;
+    writeln!(file, "                        {{ selector: 'node[ingredientBucket = 3]', style: {{")?;
+    writeln!(file, "                            'border-width': 2,")?;
+    writeln!(file, "                            'border-color': '#e74c3c',")?;
+    writeln!(file, "                            'shadow-color': '#e74c3c',")?;
+    writeln!(file, "                            'shadow-blur': 12,")?;
+    writeln!(file, "                            'shadow-opacity': 0.45")?;
+    writeln!(file, "                        }} }},")?;
+    writeln!(file, "                        {{ selector: 'node[ingredientBucket = 4]', style: {{")?;
+    writeln!(file, "                            'border-width': 2,")?;
+    writeln!(file, "                            'border-color': '#8e44ad',")?;
+    writeln!(file, "                            'shadow-color': '#8e44ad',")?;
+    writeln!(file, "                            'shadow-blur': 12,")?;
+    writeln!(file, "                            'shadow-opacity': 0.5")?;
     writeln!(file, "                        }} }},")?;
     writeln!(file, "                        {{ selector: 'edge', style: {{")?;
     writeln!(file, "                            'width': 1.5,")?;
@@ -463,6 +504,10 @@ pub fn generate_html_report(db: &Database, file_path: &str) -> anyhow::Result<()
     writeln!(file, "                    cy.elements().removeClass('highlighted');")?;
     writeln!(file, "                    node.neighborhood().addClass('highlighted');")?;
     writeln!(file, "                    node.addClass('highlighted');")?;
+    writeln!(file, "                }});")?;
+    writeln!(file, "                cy.on('tap', function(e) {{")?;
+    writeln!(file, "                    if (suppressNextTap) {{ suppressNextTap = false; return; }}")?;
+    writeln!(file, "                    if (e.target === cy) cy.elements().removeClass('highlighted');")?;
     writeln!(file, "                }});")?;
     writeln!(file, "            }} catch(err) {{")?;
     writeln!(file, "                console.error('Cytoscape Init Error:', err);")?;
